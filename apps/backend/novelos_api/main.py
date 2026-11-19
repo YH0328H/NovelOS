@@ -6,16 +6,21 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from novelos_api.api.v1.health import router as health_router
 from novelos_api.core.config import Settings
+from novelos_api.core.database import Database
 from novelos_api.core.request_boundary import install_error_boundary, install_request_logging
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    database = Database(app.state.settings.database_url)
+    app.state.database = database
     app.state.started = True
     try:
         yield
     finally:
         app.state.started = False
+        app.state.database = None
+        database.close()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
