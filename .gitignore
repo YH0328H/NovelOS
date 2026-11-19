@@ -8,3 +8,17 @@ dist/
 *.db
 *.sqlite3
 .DS_Store
+.env.*
+!.env.example
+.mypy_cache/
+.cache/
+*.egg-info/
+*.py[cod]
+*.tsbuildinfo
+coverage/
+.coverage
+*.db-wal
+*.db-shm
+*.sqlite3-wal
+*.sqlite3-shm
+apps/desktop/src-tauri/target/

@@ -9,4 +9,4 @@
 5. `05_NOVELOS_CORE_SUBSYSTEM_DETAILED_DESIGN_V1.md` — 核心子系统详细设计与工程启动规范
 6. `06_NOVELOS_AI_CODING_AGENT_DEVELOPMENT_TASKBOOK_V1.md` — AI 编程 Agent 开发任务书
 
-文档之间如有冲突，以更具体的核心子系统规范约束实现细节；涉及架构原则、权限和作者主权的事项不得由实现工具自行更改，须通过 ADR 和作者确认。
+规范优先级：已确认核心设计（04）→ 核心子系统详设（05）→ 工程实施方案（01）→ 任务书（06）→ 工程参考（02）→ 前沿索引（03）。出现冲突先记录影响与建议，用 ADR 取得作者授权后再修订核心规范。已批准决策见 [ADR 目录](../architecture/decisions/)；未批准的候选不能覆盖已确认设计。

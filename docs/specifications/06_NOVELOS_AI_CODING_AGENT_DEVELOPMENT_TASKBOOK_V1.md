@@ -60,6 +60,8 @@
 - 实现 Project 数据隔离测试。
 - 建立项目工作区 UI。
 
+Phase 2–4 涉及需审批的正式数据时，按 [ADR-001](../architecture/decisions/ADR-001-APPROVAL-AND-COMMIT-ORDER.md) 可先交付最小 Proposal 与作者审批；须保持 Draft、审批通过和事务应用状态分离，禁止临时正式写入口。Phase 6 补全 Approval Center 和治理流程。
+
 验收：可以创建并切换多个作品；跨 Project 查询被隔离；数据可持久化重启恢复。
 
 ## 8. Phase 3：Creative Engine
