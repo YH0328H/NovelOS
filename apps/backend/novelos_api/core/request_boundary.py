@@ -13,8 +13,6 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.exceptions import ExceptionMiddleware
 
-from novelos_api.core.config import settings
-
 _HEADER = "X-Correlation-ID"
 _VALID_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 request_logger = logging.getLogger("novelos_api.request")
@@ -64,7 +62,7 @@ def install_error_boundary(app: FastAPI) -> None:
     app.add_middleware(ExceptionMiddleware, handlers={Exception: internal_error})
 
 
-def install_request_logging(app: FastAPI) -> None:
+def install_request_logging(app: FastAPI, *, environment: str = "development") -> None:
     @app.middleware("http")
     async def correlate(request: Request, call_next: RequestResponseEndpoint) -> Response:
         started = perf_counter()
@@ -83,7 +81,7 @@ def install_request_logging(app: FastAPI) -> None:
                     "timestamp": datetime.now(UTC).isoformat(),
                     "level": logging.getLevelName(level),
                     "service": "novelos-api",
-                    "environment": settings.environment,
+                    "environment": environment,
                     "event": "request.completed",
                     "message": "HTTP request completed.",
                     "correlation_id": correlation_id,
