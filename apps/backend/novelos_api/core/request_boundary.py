@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.exceptions import ExceptionMiddleware
@@ -28,6 +29,13 @@ _ERRORS = {
 }
 
 
+class ErrorResponse(BaseModel):
+    code: str
+    message: str
+    details: None
+    correlation_id: str
+
+
 def _error(request: Request, status: int, headers: Mapping[str, str] | None = None) -> JSONResponse:
     code, message = (
         _ERRORS[500]
@@ -37,12 +45,9 @@ def _error(request: Request, status: int, headers: Mapping[str, str] | None = No
     return JSONResponse(
         status_code=status,
         headers=headers,
-        content={
-            "code": code,
-            "message": message,
-            "details": None,
-            "correlation_id": request.state.correlation_id,
-        },
+        content=ErrorResponse(
+            code=code, message=message, details=None, correlation_id=request.state.correlation_id
+        ).model_dump(mode="json"),
     )
 
 

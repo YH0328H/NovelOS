@@ -1,11 +1,27 @@
 import { useEffect, useState } from 'react';
+import type { paths } from '../../../packages/shared-types/api';
+
+type HealthResponse =
+  paths['/api/v1/health']['get']['responses'][200]['content']['application/json'];
+
+function isHealthy(value: unknown): value is HealthResponse {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'status' in value &&
+    value.status === 'ok' &&
+    'service' in value &&
+    value.service === 'novelos-api'
+  );
+}
 
 const rawApiPort = import.meta.env.VITE_NOVELOS_API_PORT ?? '8000';
 const apiPort =
   /^\d{1,5}$/.test(rawApiPort) && Number(rawApiPort) > 0 && Number(rawApiPort) <= 65535
     ? rawApiPort
     : '8000';
-const healthUrl = `http://127.0.0.1:${apiPort}/health`;
+const healthPath = '/api/v1/health' satisfies keyof paths;
+const healthUrl = `http://127.0.0.1:${apiPort}${healthPath}`;
 
 const healthLabel = {
   checking: '正在检查 API',
@@ -35,8 +51,7 @@ export default function App() {
     void fetch(healthUrl, { signal: controller.signal, credentials: 'omit', redirect: 'error' })
       .then(async (response) => {
         if (!response.ok) return false;
-        const data = await response.json();
-        return data?.status === 'ok' && data?.service === 'novelos-api';
+        return isHealthy(await response.json());
       })
       .then((ok) => {
         if (active) setHealth(ok ? 'connected' : 'unavailable');
