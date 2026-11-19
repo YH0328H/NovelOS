@@ -54,3 +54,30 @@ if (!(Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example' -D
 1. 确认启动不占用已有服务；访问 `http://127.0.0.1:1420/`，验证显示 Starter 页面，访问 `http://127.0.0.1:8000/docs`。用 `Invoke-RestMethod http://127.0.0.1:8000/health` 确认返回 `status=ok` 和 `service=novelos-api`。
 2. PowerShell 两个 URL 都能访问不等于浏览器跨源能联通。实际记录 Origin 和跨源结果；Starter 无前端健康请求也未配置 CORS。不要绑定 `0.0.0.0` 或使用通配权限冒充联通；Phase 1 以真实 UI 请求和端到端契约作最终门槛。
 3. 记录各命令返回值、Windows/运行时/锁文件版本与 Git 状态。必要时在普通开发 PowerShell 复测网络；排查组织代理与官方源，保留 TLS 校验，不添加未授权代理或证书。Phase 1 用真实 WebView2 与本地数据库再验收。
+
+## Phase 1：Windows 桌面开发模式
+
+先确认 x64 MSVC Rust/Cargo、C++ Build Tools、Windows SDK 和 WebView2 已安装。使用项目锁文件同步依赖，然后从 `apps/desktop` 运行 `npx.cmd --no-install tauri info` 和 `npm.cmd run contracts:check`。以下命令从对应目录在三个独立终端执行；不要占用已有监听端口。
+
+```powershell
+# apps/backend：隔离数据库；服务启动不隐式迁移
+$db = Join-Path $env:TEMP ("novelos-phase1-" + [guid]::NewGuid() + ".db")
+$env:NOVELOS_DATABASE_URL = "sqlite:///" + $db.Replace('\', '/')
+$env:NOVELOS_FRONTEND_PORT = '1420'
+$python = '.\.venv\Scripts\python.exe'
+& $python -m alembic -x "db=$env:NOVELOS_DATABASE_URL" upgrade head
+& $python -m uvicorn novelos_api.main:app --host 127.0.0.1 --port 18000
+```
+
+```powershell
+# apps/desktop：Vite
+$env:VITE_NOVELOS_API_PORT = '18000'
+npm.cmd run dev
+```
+
+```powershell
+# apps/desktop：Windows WebView2 窗口
+npx.cmd --no-install tauri dev --no-watch -- --locked
+```
+
+窗口加载 `http://127.0.0.1:1420`，开发页面 CSP 只允许约定的本机连接。用 Tab 和 Enter 验证导航；观察 `API 已联通`、实际 `/api/v1/health`、CORS 和关联日志；停止本轮后端后重开窗口验证 `API 未联通`。关闭窗口后分别停止本轮 Vite 和 FastAPI。生产安装包、内嵌 Python 启动及发布版的本机 API 联通不在本阶段范围内。

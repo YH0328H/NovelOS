@@ -88,12 +88,16 @@ button {
   display: flex;
   align-items: center;
   gap: 12px;
-  cursor: default;
+  text-decoration: none;
   font-size: 13px;
 }
 .nav-item.active {
   background: #20283b;
   color: #e8ebff;
+}
+.nav-item:focus-visible {
+  outline: 2px solid #aebcff;
+  outline-offset: 2px;
 }
 .nav-dot {
   width: 6px;

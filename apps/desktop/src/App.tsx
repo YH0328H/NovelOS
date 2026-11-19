@@ -30,19 +30,30 @@ const healthLabel = {
 };
 
 const navigation = [
-  '总览',
-  '作品项目',
-  '创作工作室',
-  '写作工作台',
-  '故事与世界观',
-  '人物档案',
-  '研究中心',
-  'Agent 中心',
-  'Command Center',
-];
+  ['overview', '总览'],
+  ['projects', '作品项目'],
+  ['studio', '创作工作室'],
+  ['writing', '写作工作台'],
+  ['world', '故事与世界观'],
+  ['characters', '人物档案'],
+  ['research', '研究中心'],
+  ['agents', 'Agent 中心'],
+  ['command', 'Command Center'],
+] as const;
+
+function currentRoute() {
+  return navigation.find(([id]) => window.location.hash === `#/${id}`) ?? navigation[0];
+}
 
 export default function App() {
   const [health, setHealth] = useState<keyof typeof healthLabel>('checking');
+  const [[page, title], setRoute] = useState(currentRoute);
+
+  useEffect(() => {
+    const sync = () => setRoute(currentRoute());
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,7 +79,7 @@ export default function App() {
   }, []);
 
   return (
-    <main className="app-shell">
+    <div className="app-shell">
       <aside className="sidebar">
         <div className="brand-mark">N</div>
         <div className="brand-copy">
@@ -77,21 +88,26 @@ export default function App() {
         </div>
         <div className="workspace-label">WORKSPACE</div>
         <nav aria-label="主导航">
-          {navigation.map((item, index) => (
-            <button className={index === 0 ? 'nav-item active' : 'nav-item'} key={item}>
-              <span className="nav-dot" />
-              {item}
-            </button>
+          {navigation.map(([id, label]) => (
+            <a
+              aria-current={page === id ? 'page' : undefined}
+              className={page === id ? 'nav-item active' : 'nav-item'}
+              href={`#/${id}`}
+              key={id}
+            >
+              <span className="nav-dot" aria-hidden="true" />
+              {label}
+            </a>
           ))}
         </nav>
         <div className="sidebar-footer">LOCAL WORKSPACE · V0.1</div>
       </aside>
 
-      <section className="main-panel">
+      <main className="main-panel">
         <header className="topbar">
           <div>
             <span className="muted">工作空间</span>
-            <span className="breadcrumb"> / 总览</span>
+            <span className="breadcrumb"> / {title}</span>
           </div>
           <div className="system-status" role="status">
             {health === 'connected' && <span className="status-dot" aria-hidden="true" />}
@@ -99,53 +115,60 @@ export default function App() {
           </div>
         </header>
 
-        <div className="content">
-          <section className="welcome-block">
-            <div className="eyebrow">AI-NATIVE CREATIVE ECOSYSTEM</div>
-            <h1>让创作，拥有自己的系统。</h1>
-            <p>从一个模糊的想法开始，逐步构建作品、知识与长期创作能力。</p>
-          </section>
+        {page === 'overview' ? (
+          <div className="content">
+            <section className="welcome-block">
+              <div className="eyebrow">AI-NATIVE CREATIVE ECOSYSTEM</div>
+              <h1>让创作，拥有自己的系统。</h1>
+              <p>从一个模糊的想法开始，逐步构建作品、知识与长期创作能力。</p>
+            </section>
 
-          <section className="section-heading">
-            <div>
-              <span className="eyebrow">GET STARTED</span>
-              <h2>创作空间</h2>
+            <section className="section-heading">
+              <div>
+                <span className="eyebrow">GET STARTED</span>
+                <h2>创作空间</h2>
+              </div>
+              <span className="muted">工程初始化版本</span>
+            </section>
+
+            <div className="starter-grid">
+              <article className="starter-card primary-card">
+                <div className="card-icon">＋</div>
+                <h3>创建第一部作品</h3>
+                <p>建立独立作品空间，开始整理创意、人物、世界观和剧情。</p>
+                <span className="card-hint">PROJECT DOMAIN · PLANNED</span>
+              </article>
+              <article className="starter-card">
+                <div className="card-icon secondary">✦</div>
+                <h3>创作引擎</h3>
+                <p>把模糊创意转化为可讨论、可确认的创作方向。</p>
+                <span className="card-hint">CREATIVE ENGINE · NEXT PHASE</span>
+              </article>
+              <article className="starter-card">
+                <div className="card-icon secondary">⌘</div>
+                <h3>运行指挥中心</h3>
+                <p>观察任务、Agent、上下文和资源的运行状态。</p>
+                <span className="card-hint">COMMAND CENTER · PLANNED</span>
+              </article>
             </div>
-            <span className="muted">工程初始化版本</span>
-          </section>
 
-          <div className="starter-grid">
-            <article className="starter-card primary-card">
-              <div className="card-icon">＋</div>
-              <h3>创建第一部作品</h3>
-              <p>建立独立作品空间，开始整理创意、人物、世界观和剧情。</p>
-              <span className="card-hint">PROJECT DOMAIN · PLANNED</span>
-            </article>
-            <article className="starter-card">
-              <div className="card-icon secondary">✦</div>
-              <h3>创作引擎</h3>
-              <p>把模糊创意转化为可讨论、可确认的创作方向。</p>
-              <span className="card-hint">CREATIVE ENGINE · NEXT PHASE</span>
-            </article>
-            <article className="starter-card">
-              <div className="card-icon secondary">⌘</div>
-              <h3>运行指挥中心</h3>
-              <p>观察任务、Agent、上下文和资源的运行状态。</p>
-              <span className="card-hint">COMMAND CENTER · PLANNED</span>
-            </article>
-          </div>
-
-          <div className="notice-panel">
-            <div className="notice-indicator" />
-            <div>
-              <strong>NovelOS 工程骨架已建立</strong>
-              <p>
-                当前版本用于验证桌面端与后端开发环境。作品管理、创作引擎和智能运行能力将在后续开发阶段逐步接入。
-              </p>
+            <div className="notice-panel">
+              <div className="notice-indicator" />
+              <div>
+                <strong>NovelOS 工程骨架已建立</strong>
+                <p>
+                  当前版本用于验证桌面端与后端开发环境。作品管理、创作引擎和智能运行能力将在后续开发阶段逐步接入。
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
-    </main>
+        ) : (
+          <section className="content" aria-labelledby="section-title">
+            <h1 id="section-title">{title}</h1>
+            <p className="muted">尚未开放</p>
+          </section>
+        )}
+      </main>
+    </div>
   );
 }
