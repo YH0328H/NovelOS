@@ -37,3 +37,9 @@
 - The dependency compatibility matrix remains outside all commits with its original unstaged SHA-256 `52755B02FDA6F50F26D8518E2A545BF7EBB2A2DE63DD561ED709BF0A11360F97`. Cache, toolchain, local settings, test data and runtime evidence were not staged.
 - Remote `https://github.com/YH0328H/NovelOS.git`: anonymous `ls-remote` exit 128 (authentication needed); noninteractive configured lookup exit 128 (`Repository not found`). The remote cannot be assumed empty. No fetch or push was performed. Use official GitHub authentication, verify refs and ancestry, then publish only authorized `develop` without forcing.
 - Next: author reviews/signs off Phase 1 and separately authorizes Phase 2. Carry forward the app factory, explicit migrations, generated transport contracts and least-privilege shell to Project/Branch work. No new design ADR or scope expansion was needed.
+
+## 作者正式签收（2026-11-19）
+
+作者正式签收 Phase 1-A 至 1-F，确认本地工程及 Windows Tauri/WebView2 桌面集成验收通过。签收对应的 `develop` 工程基线为 `6bc0206ecd1e9f66028914a688dc5bfc09ac8559`。验收证据包括前端 2 项、后端 16 项测试及隔离数据库迁移、API 契约与类型漂移校验。`main` 未改变，原有兼容矩阵工作区修改继续保留。
+
+本签收更新上文的历史待签收状态，不改动原始验收记录，不涵盖 GitHub 发布、生产安装包、发布版 API 联通或完整依赖漏洞审计。远端备份尚未完成。Phase 2 未获授权。详见[签收与归档索引](NOVELOS_PHASE_1_SIGNOFF_AND_ARCHIVE_REPORT.md)。
