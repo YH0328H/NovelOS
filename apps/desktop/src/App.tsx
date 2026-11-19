@@ -1,3 +1,18 @@
+import { useEffect, useState } from 'react';
+
+const rawApiPort = import.meta.env.VITE_NOVELOS_API_PORT ?? '8000';
+const apiPort =
+  /^\d{1,5}$/.test(rawApiPort) && Number(rawApiPort) > 0 && Number(rawApiPort) <= 65535
+    ? rawApiPort
+    : '8000';
+const healthUrl = `http://127.0.0.1:${apiPort}/health`;
+
+const healthLabel = {
+  checking: '正在检查 API',
+  connected: 'API 已联通',
+  unavailable: 'API 未联通',
+};
+
 const navigation = [
   '总览',
   '作品项目',
@@ -11,6 +26,32 @@ const navigation = [
 ];
 
 export default function App() {
+  const [health, setHealth] = useState<keyof typeof healthLabel>('checking');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    let active = true;
+    void fetch(healthUrl, { signal: controller.signal, credentials: 'omit', redirect: 'error' })
+      .then(async (response) => {
+        if (!response.ok) return false;
+        const data = await response.json();
+        return data?.status === 'ok' && data?.service === 'novelos-api';
+      })
+      .then((ok) => {
+        if (active) setHealth(ok ? 'connected' : 'unavailable');
+      })
+      .catch(() => {
+        if (active) setHealth('unavailable');
+      })
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -23,7 +64,8 @@ export default function App() {
         <nav aria-label="主导航">
           {navigation.map((item, index) => (
             <button className={index === 0 ? 'nav-item active' : 'nav-item'} key={item}>
-              <span className="nav-dot" />{item}
+              <span className="nav-dot" />
+              {item}
             </button>
           ))}
         </nav>
@@ -32,8 +74,14 @@ export default function App() {
 
       <section className="main-panel">
         <header className="topbar">
-          <div><span className="muted">工作空间</span><span className="breadcrumb"> / 总览</span></div>
-          <div className="system-status"><span className="status-dot" />系统基础界面已启动</div>
+          <div>
+            <span className="muted">工作空间</span>
+            <span className="breadcrumb"> / 总览</span>
+          </div>
+          <div className="system-status" role="status">
+            {health === 'connected' && <span className="status-dot" aria-hidden="true" />}
+            {healthLabel[health]}
+          </div>
         </header>
 
         <div className="content">
@@ -44,7 +92,10 @@ export default function App() {
           </section>
 
           <section className="section-heading">
-            <div><span className="eyebrow">GET STARTED</span><h2>创作空间</h2></div>
+            <div>
+              <span className="eyebrow">GET STARTED</span>
+              <h2>创作空间</h2>
+            </div>
             <span className="muted">工程初始化版本</span>
           </section>
 
@@ -71,7 +122,12 @@ export default function App() {
 
           <div className="notice-panel">
             <div className="notice-indicator" />
-            <div><strong>NovelOS 工程骨架已建立</strong><p>当前版本用于验证桌面端与后端开发环境。作品管理、创作引擎和智能运行能力将在后续开发阶段逐步接入。</p></div>
+            <div>
+              <strong>NovelOS 工程骨架已建立</strong>
+              <p>
+                当前版本用于验证桌面端与后端开发环境。作品管理、创作引擎和智能运行能力将在后续开发阶段逐步接入。
+              </p>
+            </div>
           </div>
         </div>
       </section>

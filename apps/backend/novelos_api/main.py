@@ -1,6 +1,8 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from novelos_api.api.v1.health import router as health_router
+from novelos_api.core.request_boundary import install_error_boundary, install_request_logging
 
 app = FastAPI(
     title="NovelOS API",
@@ -9,6 +11,13 @@ app = FastAPI(
 )
 
 app.include_router(health_router, tags=["system"])
+install_error_boundary(app)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:1420"],
+    allow_methods=["GET"],
+)
+install_request_logging(app)
 
 
 @app.get("/", tags=["system"])
