@@ -13,7 +13,9 @@ if context.is_offline_mode():
 else:
     engine = build_engine(database_url)
     try:
-        with engine.connect() as connection:
+        with engine.begin() as connection:
+            # Python's legacy SQLite mode does not start a transaction on DDL.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
             context.configure(connection=connection, render_as_batch=True)
             with context.begin_transaction():
                 context.run_migrations()

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/check-brand-asset.mjs && tsc -b && vite build",
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
     "lint": "eslint src vite.config.ts",
@@ -21,6 +21,7 @@
     "contracts:check": "node scripts/contracts.mjs --check"
   },
   "dependencies": {
+    "fflate": "0.8.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

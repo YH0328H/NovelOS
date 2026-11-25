@@ -22,9 +22,13 @@ request_logger.propagate = False
 request_logger.addHandler(logging.StreamHandler())
 
 _ERRORS = {
+    401: ("UNAUTHENTICATED", "Authentication is required."),
+    403: ("FORBIDDEN", "The operation is not permitted."),
     404: ("NOT_FOUND", "Resource not found."),
     405: ("METHOD_NOT_ALLOWED", "Method not allowed."),
+    409: ("CONFLICT", "The request conflicts with current state."),
     422: ("VALIDATION_ERROR", "Request validation failed."),
+    503: ("TEMPORARILY_UNAVAILABLE", "The resource is temporarily unavailable."),
     500: ("INTERNAL_ERROR", "An internal error occurred."),
 }
 
@@ -39,7 +43,7 @@ class ErrorResponse(BaseModel):
 def _error(request: Request, status: int, headers: Mapping[str, str] | None = None) -> JSONResponse:
     code, message = (
         _ERRORS[500]
-        if status >= 500
+        if status >= 500 and status not in _ERRORS
         else _ERRORS.get(status, ("REQUEST_ERROR", "The request could not be completed."))
     )
     return JSONResponse(
