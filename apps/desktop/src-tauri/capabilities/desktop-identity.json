@@ -1,0 +1,6 @@
+{
+  "identifier": "desktop-identity",
+  "local": true,
+  "webviews": ["main", "workspace-*"],
+  "permissions": ["allow-desktop-identity"]
+}
