@@ -6,7 +6,7 @@
 
 ## 2. 核心运行链路
 
-作者输入 → Creative Engine → Intent / Blueprint → Central Orchestrator → Task Plan → Policy Engine → Agent Runtime → CIE → Agent / Skill / Tool → Result Evaluation → Draft / Proposal → Project State Manager → Version + Event → 作者审批。
+作者输入 → Creative Engine → Intent / Blueprint → Central Orchestrator → Task Plan → Policy Engine → Agent Runtime → CIE → Agent / Skill / Tool → Result Evaluation → Draft / Proposal → 作者审批 → Approved → Project State Manager 授权并完成正式事务（正式版本、审计、Outbox）→ Applied。Rejected / Deferred 不进入正式应用路径。草稿版本不产生正式变更；详见 [ADR-001](../architecture/decisions/ADR-001-APPROVAL-AND-COMMIT-ORDER.md)。
 
 ## 3. 核心模块职责
 
@@ -87,7 +87,7 @@ AgentDefinition 描述角色、目标、输入输出 Schema、可用 Skill/Tool�
 
 它是正式数据唯一提交入口。提交流程：接收 Command → 校验 Schema → 校验权限 → 校验版本/并发 → 运行领域规则 → 数据事务 → 创建版本 → 写审计记录 → 写 Outbox 事件 → 失效相关派生缓存。
 
-采用乐观并发控制。Proposal 的 Approved 与 Applied 必须分开。回滚通过创建新版本恢复，不删除历史。失败事务不得留下部分正式写入。
+采用乐观并发控制。需审批的 Proposal 仅可由 Approved 在成功事务后进入 Applied；正式数据、版本、审计、Outbox 与 Applied 原子落库，提交后再失效派生缓存并发布事件。回滚通过创建新版本恢复，不删除历史。失败事务不得留下部分正式写入。Agent 不得绕过 State Manager 修改 Canon 或受保护 Memory。Phase 2–4 可采用最小 Proposal 和审批能力，但不得提供正式写入旁路。
 
 ## 10. Memory、Knowledge、Style 与 Experience 治理
 

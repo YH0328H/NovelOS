@@ -105,7 +105,7 @@ Agent 是有目标与职责的执行主体；Skill 是可复用专业能力；To
 
 ## 10. 前端工作台
 
-采用三栏桌面工作台：左侧导航与作品切换，中间工作区，右侧上下文/属性/Agent 辅助面板。主要页面：Home、Projects、Creative Studio、Writing Studio、Story Studio、World Bible、Character Studio、Timeline、Agent Center、Creative Advisor、Memory Center、Approval Center、Command Center、Settings。
+Home 以 Spatial Neural Interface 作为主要发现和导航入口；专业工作区保留三栏桌面工作台：左侧导航与作品切换，中间工作区，右侧上下文/属性/Agent 辅助面板。主要页面：Home、Projects、Creative Studio、Writing Studio、Story Studio、World Bible、Character Studio、Timeline、Agent Center、Creative Advisor、Memory Center、Approval Center、Command Center、Settings；完整目录见 04 §13。混合渲染不改变领域边界，候选库以 [ADR-003](../architecture/decisions/ADR-003-FRONTEND-RENDERING-ARCHITECTURE.md) 的实测为门槛。
 
 ## 11. 目录建议
 
