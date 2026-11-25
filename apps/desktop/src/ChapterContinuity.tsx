@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ChapterContext, ChapterSource, ContinuityCategory, ContinuityReview, DesktopOperations } from '../../../packages/shared-types/desktop-workspace';
+import type {
+  ChapterContext,
+  ChapterSource,
+  ContinuityCategory,
+  ContinuityReview,
+  DesktopOperations,
+} from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
 import { summarizeContextManifest } from './writing-workbench';
 
@@ -32,11 +38,18 @@ const categoryLabels: Record<ContinuityCategory, string> = {
 };
 
 export function continuityLabel(finding: ContinuityReview['findings'][number]) {
-  return categoryLabels[finding.category ?? (finding.source.authority === 'applied_canon' ? 'canon_conflict' : 'author_decision')];
+  return categoryLabels[
+    finding.category ??
+      (finding.source.authority === 'applied_canon' ? 'canon_conflict' : 'author_decision')
+  ];
 }
 
-export function ContextManifestSummary({ manifest, sources }: {
-  manifest: ChapterContext['manifest']; sources: ChapterSource[];
+export function ContextManifestSummary({
+  manifest,
+  sources,
+}: {
+  manifest: ChapterContext['manifest'];
+  sources: ChapterSource[];
 }) {
   const digest = summarizeContextManifest(manifest, sources);
   return (
@@ -46,7 +59,9 @@ export function ContextManifestSummary({ manifest, sources }: {
         <span className="workbench-pill">
           {digest.bytesUsed} / {digest.byteBudget} 字节（{digest.budgetPercent}%）
         </span>
-        {digest.knowledgePackName && <span className="workbench-pill">知识包：{digest.knowledgePackName}</span>}
+        {digest.knowledgePackName && (
+          <span className="workbench-pill">知识包：{digest.knowledgePackName}</span>
+        )}
       </div>
       <div className="cie-layer-grid">
         {digest.layers.map((item) => (
@@ -69,41 +84,80 @@ export function ContextManifestSummary({ manifest, sources }: {
   );
 }
 
-export function ContextSources({ manifest, sources, scope, compiled = false }: {
-  manifest: ChapterContext['manifest']; sources: ChapterSource[]; compiled?: boolean;
+export function ContextSources({
+  manifest,
+  sources,
+  scope,
+  compiled = false,
+}: {
+  manifest: ChapterContext['manifest'];
+  sources: ChapterSource[];
+  compiled?: boolean;
   scope: Pick<Target, 'projectId' | 'branchId'> & { chapterId: string };
 }) {
   function describe(source: ChapterSource) {
-    return `[${source.layer}] ${sourceLabel[source.reason]} · ${source.source_id.slice(0, 8)} · 版本 ${source.source_version}`
-      + (source.unknown_to_viewpoint ? ' · 视角人物未知' : '')
-      + (source.reason === 'related_research' && source.pack_version !== undefined ? ` · 知识包版本 ${source.pack_version}` : '');
+    return (
+      `[${source.layer}] ${sourceLabel[source.reason]} · ${source.source_id.slice(0, 8)} · 版本 ${source.source_version}` +
+      (source.unknown_to_viewpoint ? ' · 视角人物未知' : '') +
+      (source.reason === 'related_research' && source.pack_version !== undefined
+        ? ` · 知识包版本 ${source.pack_version}`
+        : '')
+    );
   }
-  return <details>
-    <summary>{compiled ? '已编译来源' : '发送给模型的来源'} · {sources.length} 项</summary>
-    <ContextManifestSummary manifest={manifest} sources={sources} />
-    {!!sources.length && <ul>{sources.map((source, index) => <li key={`${source.source_id}:${source.source_version}:${index}`}>
-      {describe(source)} <ContextOriginal scope={scope} source={source} />
-    </li>)}</ul>}
-    {!!manifest.omitted.length && <details>
-      <summary>编译时因预算排除 {manifest.omitted.length} 项</summary>
-      <ul>{manifest.omitted.map((source, index) => <li key={index}>{describe(source)}</li>)}</ul>
-    </details>}
-    {!!manifest.viewpoint?.withheld_facts && <p>编译时排除角色未知事实 {manifest.viewpoint.withheld_facts} 项</p>}
-    {manifest.conflicts?.map((item) => <p key={item.entity_id}>
-      版本差异：档案 {item.entity_id.slice(0, 8)} · 草稿 {item.draft_version} / 正式 {item.canon_version} · 草稿未纳入
-    </p>)}
-  </details>;
+  return (
+    <details>
+      <summary>
+        {compiled ? '已编译来源' : '发送给模型的来源'} · {sources.length} 项
+      </summary>
+      <ContextManifestSummary manifest={manifest} sources={sources} />
+      {!!sources.length && (
+        <ul>
+          {sources.map((source, index) => (
+            <li key={`${source.source_id}:${source.source_version}:${index}`}>
+              {describe(source)} <ContextOriginal scope={scope} source={source} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {!!manifest.omitted.length && (
+        <details>
+          <summary>编译时因预算排除 {manifest.omitted.length} 项</summary>
+          <ul>
+            {manifest.omitted.map((source, index) => (
+              <li key={index}>{describe(source)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {!!manifest.viewpoint?.withheld_facts && (
+        <p>编译时排除角色未知事实 {manifest.viewpoint.withheld_facts} 项</p>
+      )}
+      {manifest.conflicts?.map((item) => (
+        <p key={item.entity_id}>
+          版本差异：档案 {item.entity_id.slice(0, 8)} · 草稿 {item.draft_version} / 正式{' '}
+          {item.canon_version} · 草稿未纳入
+        </p>
+      ))}
+    </details>
+  );
 }
 
-function ContextOriginal({ scope, source }: {
-  scope: Pick<Target, 'projectId' | 'branchId'> & { chapterId: string }; source: ChapterSource;
+function ContextOriginal({
+  scope,
+  source,
+}: {
+  scope: Pick<Target, 'projectId' | 'branchId'> & { chapterId: string };
+  source: ChapterSource;
 }) {
   const [original, setOriginal] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   async function open() {
-    if (original !== undefined) { setOriginal(undefined); return; }
+    if (original !== undefined) {
+      setOriginal(undefined);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -111,11 +165,21 @@ function ContextOriginal({ scope, source }: {
       const ref = { ...branch, id: source.source_id, version: source.source_version };
       switch (source.reason) {
         case 'confirmed_blueprint':
-          setOriginal((await workspace('blueprint.readRevision', { ...branch, blueprintId: ref.id, version: ref.version })).confirmed_text ?? '');
+          setOriginal(
+            (
+              await workspace('blueprint.readRevision', {
+                ...branch,
+                blueprintId: ref.id,
+                version: ref.version,
+              })
+            ).confirmed_text ?? '',
+          );
           break;
         case 'style_profile': {
           const style = await workspace('style.sourceRead', { ...ref, chapterId });
-          const label = { author: '作者风格', project: '作品风格', chapter: '章节风格' }[style.layer];
+          const label = { author: '作者风格', project: '作品风格', chapter: '章节风格' }[
+            style.layer
+          ];
           setOriginal(`${label} · 版本 ${style.version}\n\n${style.content}`);
           break;
         }
@@ -123,25 +187,40 @@ function ContextOriginal({ scope, source }: {
           setOriginal((await workspace('research.read', ref)).excerpt);
           break;
         case 'prior_manuscript':
-          setOriginal((await workspace('story.manuscriptRead', {
-            ...ref, version: source.chapter_version, revision: source.source_version,
-          })).content);
+          setOriginal(
+            (
+              await workspace('story.manuscriptRead', {
+                ...ref,
+                version: source.chapter_version,
+                revision: source.source_version,
+              })
+            ).content,
+          );
           break;
         case 'entity_canon':
           setOriginal(await workspace('canon.entityRead', { ...ref, id: source.entity_id }));
           break;
-        case 'project_core': case 'branch_memory': {
-          const entry = await workspace(source.reason === 'project_core' ? 'canon.coreRead' : 'memory.read', {
-            ...branch, version: source.source_version,
-          });
+        case 'project_core':
+        case 'branch_memory': {
+          const entry = await workspace(
+            source.reason === 'project_core' ? 'canon.coreRead' : 'memory.read',
+            {
+              ...branch,
+              version: source.source_version,
+            },
+          );
           if (!entry) throw 'NOT_FOUND';
           setOriginal(entry.content);
           break;
         }
         case 'prior_canon': {
-          const result = await workspace('proposal.read', { ...branch, proposalId: source.source_id });
+          const result = await workspace('proposal.read', {
+            ...branch,
+            proposalId: source.source_id,
+          });
           const change = result.changes.find((item) => item.target === 'canon');
-          if (!change || !result.decisions.some((entry) => entry.state === 'Applied')) throw 'NOT_FOUND';
+          if (!change || !result.decisions.some((entry) => entry.state === 'Applied'))
+            throw 'NOT_FOUND';
           setOriginal(change.after_text);
           break;
         }
@@ -150,15 +229,27 @@ function ContextOriginal({ scope, source }: {
           setOriginal(`${draft.title}\n\n${draft.notes}`);
         }
       }
-    } catch (cause) { setError(explain(cause)); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  return <>
-    <button type="button" disabled={busy} onClick={() => void open()}>{original === undefined ? '查看原始版本' : '收起原始版本'}</button>
-    {error && <p role="alert">{error}</p>}
-    {original !== undefined && <label>原始版本<textarea readOnly rows={5} value={original} /></label>}
-  </>;
+  return (
+    <>
+      <button type="button" disabled={busy} onClick={() => void open()}>
+        {original === undefined ? '查看原始版本' : '收起原始版本'}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {original !== undefined && (
+        <label>
+          原始版本
+          <textarea readOnly rows={5} value={original} />
+        </label>
+      )}
+    </>
+  );
 }
 
 export function ChapterContinuity({
@@ -201,9 +292,11 @@ export function ChapterContinuity({
       if (!controller.signal.aborted) throw 'MODEL_UNAVAILABLE';
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setError(cause === 'CONFLICT' || cause === 'NOT_FOUND'
-          ? '正文或参考资料已变更，或检查已过期。请重新检查。'
-          : explain(cause));
+        setError(
+          cause === 'CONFLICT' || cause === 'NOT_FOUND'
+            ? '正文或参考资料已变更，或检查已过期。请重新检查。'
+            : explain(cause),
+        );
       }
     } finally {
       if (active.current === controller) active.current = null;
@@ -227,26 +320,48 @@ export function ChapterContinuity({
         <>
           <p role="status">
             审阅结果：正文版本 {review.revision} · {review.trace.model}
-            {staleReview ? `（当前已保存版本 ${target.revision}，可一键重新审阅）` : dirty ? '（不含当前未保存修改）' : ''}
+            {staleReview
+              ? `（当前已保存版本 ${target.revision}，可一键重新审阅）`
+              : dirty
+                ? '（不含当前未保存修改）'
+                : ''}
           </p>
           {!review.findings.length && <p>模型在本次检查的资料中未发现明显冲突。</p>}
-          <ContextSources manifest={review.manifest} sources={review.sources}
-            scope={{ projectId: target.projectId, branchId: target.branchId, chapterId: target.id }} />
+          <ContextSources
+            manifest={review.manifest}
+            sources={review.sources}
+            scope={{ projectId: target.projectId, branchId: target.branchId, chapterId: target.id }}
+          />
           {!!review.findings.length && (
             <ul className="continuity-findings">
               {review.findings.map((finding, index) => {
-                const category = finding.category ?? (finding.source.authority === 'applied_canon' ? 'canon_conflict' : 'author_decision');
+                const category =
+                  finding.category ??
+                  (finding.source.authority === 'applied_canon'
+                    ? 'canon_conflict'
+                    : 'author_decision');
                 const label = continuityLabel(finding);
                 const selected = activeQuote === finding.manuscript_quote;
                 return (
-                  <li className={`continuity-card continuity-${category}${selected ? ' is-selected' : ''}`} key={index}>
+                  <li
+                    className={`continuity-card continuity-${category}${selected ? ' is-selected' : ''}`}
+                    key={index}
+                  >
                     <div className="work-row">
                       <span className={`continuity-badge badge-${category}`}>{label}</span>
-                      <small>{sourceLabel[finding.source.reason]} · 版本 {finding.source.source_version}</small>
+                      <small>
+                        {sourceLabel[finding.source.reason]} · 版本 {finding.source.source_version}
+                      </small>
                     </div>
                     <p>{finding.detail}</p>
-                    <p className="continuity-quote"><strong>正文原句：</strong><q>{finding.manuscript_quote}</q></p>
-                    <p className="continuity-quote"><strong>来源依据：</strong><q>{finding.source_quote}</q></p>
+                    <p className="continuity-quote">
+                      <strong>正文原句：</strong>
+                      <q>{finding.manuscript_quote}</q>
+                    </p>
+                    <p className="continuity-quote">
+                      <strong>来源依据：</strong>
+                      <q>{finding.source_quote}</q>
+                    </p>
                     {onLocateQuote && (
                       <div className="work-row">
                         <button

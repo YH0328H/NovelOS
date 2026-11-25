@@ -30,7 +30,13 @@ def test_archive_is_reversible_and_blocks_new_branch_writes(tmp_path: Path, monk
     project = {"projectId": created["project_id"]}
     branch = {**project, "branchId": created["branch_id"]}
     endpoints = []
-    catalog = {"server": "Local", "protocol": "2025-06-18", "version": "1", "tools": [], "truncated": False}
+    catalog = {
+        "server": "Local",
+        "protocol": "2025-06-18",
+        "version": "1",
+        "tools": [],
+        "truncated": False,
+    }
 
     def discover(endpoint):
         endpoints.append(endpoint)
@@ -40,7 +46,10 @@ def test_archive_is_reversible_and_blocks_new_branch_writes(tmp_path: Path, monk
     endpoint = "http://127.0.0.1:8765/mcp"
     connector = {**branch, "endpoint": endpoint}
     assert call("connector.discover", readonly=True, **connector)["error"] == "FORBIDDEN"
-    assert call("connector.discover", **(connector | {"branchId": str(uuid4())}))["error"] == "NOT_FOUND"
+    assert (
+        call("connector.discover", **(connector | {"branchId": str(uuid4())}))["error"]
+        == "NOT_FOUND"
+    )
     assert call("connector.discover", **connector)["data"] == catalog
     assert endpoints == [endpoint]
     calls = []
@@ -50,8 +59,14 @@ def test_archive_is_reversible_and_blocks_new_branch_writes(tmp_path: Path, monk
         return {"isError": False, "text": [], "structuredContent": None}
 
     monkeypatch.setattr("novelos_api.connector_calls.call_tool", invoke)
-    tool = {**connector, "commandId": str(uuid4()), "name": "search", "revision": "a" * 64,
-            "arguments": {"q": "harbor"}, "confirmed": True}
+    tool = {
+        **connector,
+        "commandId": str(uuid4()),
+        "name": "search",
+        "revision": "a" * 64,
+        "arguments": {"q": "harbor"},
+        "confirmed": True,
+    }
     assert call("connector.call", readonly=True, **tool)["error"] == "FORBIDDEN"
     assert call("connector.call", **(tool | {"branchId": str(uuid4())}))["error"] == "NOT_FOUND"
     assert call("connector.call", **(tool | {"confirmed": False}))["error"] == "FORBIDDEN"
@@ -59,9 +74,13 @@ def test_archive_is_reversible_and_blocks_new_branch_writes(tmp_path: Path, monk
     assert call("connector.call", **tool)["error"] == "CONNECTOR_ALREADY_SUBMITTED"
     assert calls == [(endpoint, "search", "a" * 64, {"q": "harbor"})]
     history = call("connector.history", readonly=True, **branch)["data"]
-    assert [(row["id"], row["name"], row["state"]) for row in history] == [(tool["commandId"], "search", "Completed")]
+    assert [(row["id"], row["name"], row["state"]) for row in history] == [
+        (tool["commandId"], "search", "Completed")
+    ]
     assert set(history[0]) == {"id", "name", "revision", "state", "started_at", "finished_at"}
-    assert call("connector.history", **(branch | {"branchId": str(uuid4())}))["error"] == "NOT_FOUND"
+    assert (
+        call("connector.history", **(branch | {"branchId": str(uuid4())}))["error"] == "NOT_FOUND"
+    )
     saved = {**branch, "expected": 0, "content": "Draft retained", "commandId": str(uuid4())}
     initial = call("draft.save", **saved)
     assert initial["ok"], initial
@@ -122,7 +141,9 @@ def test_archive_is_reversible_and_blocks_new_branch_writes(tmp_path: Path, monk
     restore(repo, backup(root, repo).id, candidate)
     with closing(sqlite3.connect(candidate / DATABASE)) as connection:
         assert connection.execute("SELECT archived,version FROM projects").fetchall() == [(1, 2)]
-        assert connection.execute("SELECT id,state FROM connector_calls").fetchall() == [(tool["commandId"], "Completed")]
+        assert connection.execute("SELECT id,state FROM connector_calls").fetchall() == [
+            (tool["commandId"], "Completed")
+        ]
 
     assert (
         call("project.unarchive", **{**archive, "expected": 2, "commandId": str(uuid4())})["data"][

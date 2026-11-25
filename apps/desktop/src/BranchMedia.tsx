@@ -6,7 +6,13 @@ const limit = 1024 * 1024;
 const types = 'image/png,image/jpeg,video/mp4,audio/wav,audio/ogg';
 const imageTypes = new Set(['image/png', 'image/jpeg']);
 const thumbnailLimit = 8;
-const extensions: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'video/mp4': 'mp4', 'audio/wav': 'wav', 'audio/ogg': 'ogg' };
+const extensions: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'video/mp4': 'mp4',
+  'audio/wav': 'wav',
+  'audio/ogg': 'ogg',
+};
 
 type Preview = { mime: string; blob: Blob };
 
@@ -115,7 +121,12 @@ export function BranchMedia({
                 binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
               }
               const base64 = btoa(binary);
-              await workspace('asset.import', { ...scope, commandId: crypto.randomUUID(), base64, name: file.name });
+              await workspace('asset.import', {
+                ...scope,
+                commandId: crypto.randomUUID(),
+                base64,
+                name: file.name,
+              });
               setAssets(await workspace('asset.list', scope));
             });
           }}
@@ -186,31 +197,52 @@ function MediaPreview({ preview, onError }: { preview: Preview; onError: () => v
   return <audio src={url} controls onError={onError} />;
 }
 
-export function LinkedMediaPreview({ scope, id }: { scope: { projectId: string; branchId: string }; id: string }) {
+export function LinkedMediaPreview({
+  scope,
+  id,
+}: {
+  scope: { projectId: string; branchId: string };
+  id: string;
+}) {
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
   const { projectId, branchId } = scope;
   useEffect(() => {
     let active = true;
-    void workspace('asset.read', { projectId, branchId, assetId: id, version: 1 }).then(({ mime, base64 }) => {
-      if (active) setPreview({ mime, blob: mediaBlob(mime, base64) });
-    }).catch((cause: unknown) => { if (active) setError(explain(cause)); });
-    return () => { active = false; };
+    void workspace('asset.read', { projectId, branchId, assetId: id, version: 1 })
+      .then(({ mime, base64 }) => {
+        if (active) setPreview({ mime, blob: mediaBlob(mime, base64) });
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(explain(cause));
+      });
+    return () => {
+      active = false;
+    };
   }, [projectId, branchId, id]);
   if (error) return <p role="alert">{error}</p>;
   if (!preview) return <p role="status">正在读取素材…</p>;
-  return <>
-    <MediaPreview preview={preview} onError={() => setError('无法解码此素材。')} />
-    <button type="button" onClick={() => {
-      const url = URL.createObjectURL(preview.blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${id}.${extensions[preview.mime]}`;
-      document.body.append(link);
-      try { link.click(); } finally {
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
-    }}>下载素材</button>
-  </>;
+  return (
+    <>
+      <MediaPreview preview={preview} onError={() => setError('无法解码此素材。')} />
+      <button
+        type="button"
+        onClick={() => {
+          const url = URL.createObjectURL(preview.blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `${id}.${extensions[preview.mime]}`;
+          document.body.append(link);
+          try {
+            link.click();
+          } finally {
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+        }}
+      >
+        下载素材
+      </button>
+    </>
+  );
 }

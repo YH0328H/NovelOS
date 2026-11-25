@@ -153,19 +153,31 @@ class OrdinaryStorage:
             raise NotFound()
         return result
 
-    def draft_history(self, principal: Principal, project: UUID, branch: UUID, object_id: UUID,
-                      before: int | None, *, validate: Callable[[Session], None]) -> dict:
+    def draft_history(
+        self,
+        principal: Principal,
+        project: UUID,
+        branch: UUID,
+        object_id: UUID,
+        before: int | None,
+        *,
+        validate: Callable[[Session], None],
+    ) -> dict:
         principal.require(Grant(Command.READ_ORDINARY_CONTENT, project, branch))
         with self._db.session() as db, db.begin():
             db.execute(text("BEGIN"))
             validate(db)
-            rows = db.execute(text("""SELECT version,created_at FROM ordinary_revisions
+            rows = db.execute(
+                text("""SELECT version,created_at FROM ordinary_revisions
                 WHERE author_id=:author AND project_id=:project AND branch_id=:branch
                 AND object_id=:object AND kind='draft_text' AND (:before IS NULL OR version<:before)
                 ORDER BY version DESC LIMIT 21"""),
-                {**_scope(principal, project, branch, object_id), "before": before}).all()
-        return {"items": [{"revision": row.version, "at": row.created_at} for row in rows[:20]],
-                "next": rows[19].version if len(rows) > 20 else None}
+                {**_scope(principal, project, branch, object_id), "before": before},
+            ).all()
+        return {
+            "items": [{"revision": row.version, "at": row.created_at} for row in rows[:20]],
+            "next": rows[19].version if len(rows) > 20 else None,
+        }
 
     def find(
         self,

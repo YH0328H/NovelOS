@@ -46,41 +46,101 @@ function BlueprintHistory({ scope, head }: { scope: Scope; head: Blueprint }) {
   async function read(revision: number) {
     setBusy(true);
     setError('');
-    try { setVersion(await workspace('blueprint.readRevision', { ...scope, blueprintId: head.id, version: revision })); }
-    catch (cause) { setError(explain(cause)); }
-    finally { setBusy(false); }
+    try {
+      setVersion(
+        await workspace('blueprint.readRevision', {
+          ...scope,
+          blueprintId: head.id,
+          version: revision,
+        }),
+      );
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  return <details className="story-history" aria-busy={busy}>
-    <summary>蓝图历史 · 当前版本 {head.version}</summary>
-    <div className="work-row">
-      <button type="button" disabled={busy || version?.version === 1}
-        onClick={() => void read((version?.version ?? head.version) - 1)}>上一个版本</button>
-      {version && <button type="button" disabled={busy || version.version >= head.version - 1}
-        onClick={() => void read(version.version + 1)}>下一个版本</button>}
-    </div>
-    {error && <p role="alert">{error}</p>}
-    {version && <>
-      <h3>版本 {version.version} · {states[version.status]}</h3>
-      <label>原始创意<textarea readOnly rows={4} value={version.source_text} /></label>
-      {!!version.intents.length && <section aria-label="历史意图"><h4>意图</h4><ul>
-        {version.intents.map(({ id, input }) => <li key={id}>
-          <span className={`intent-badge intent-${input.classification}`}>{classes[input.classification]}</span>{' '}
-          {input.content}
-          {input.source_text && <> · <q>{input.source_text}</q></>}</li>)}
-      </ul></section>}
-      {!!version.directions.length && <section aria-label="历史方向"><h4>创作方向</h4><ul>
-        {version.directions.map(({ id, generation, disposition, input }) => <li key={id}>
-          <strong>{input.title}</strong> · 第 {generation} 轮 · {dispositions[disposition]}
-          {version.selected.includes(id) && ' · 已选入蓝图'}
-          <p>{input.premise}</p><p>{input.potential}</p>
-          {!!input.risks.length && <p>风险：{input.risks.join('；')}</p>}
-          {!!input.questions.length && <p>待确认：{input.questions.join('；')}</p>}
-        </li>)}
-      </ul></section>}
-      {version.confirmed_text && <label>已确认内容<textarea readOnly rows={6} value={version.confirmed_text} /></label>}
-    </>}
-  </details>;
+  return (
+    <details className="story-history" aria-busy={busy}>
+      <summary>蓝图历史 · 当前版本 {head.version}</summary>
+      <div className="work-row">
+        <button
+          type="button"
+          disabled={busy || version?.version === 1}
+          onClick={() => void read((version?.version ?? head.version) - 1)}
+        >
+          上一个版本
+        </button>
+        {version && (
+          <button
+            type="button"
+            disabled={busy || version.version >= head.version - 1}
+            onClick={() => void read(version.version + 1)}
+          >
+            下一个版本
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {version && (
+        <>
+          <h3>
+            版本 {version.version} · {states[version.status]}
+          </h3>
+          <label>
+            原始创意
+            <textarea readOnly rows={4} value={version.source_text} />
+          </label>
+          {!!version.intents.length && (
+            <section aria-label="历史意图">
+              <h4>意图</h4>
+              <ul>
+                {version.intents.map(({ id, input }) => (
+                  <li key={id}>
+                    <span className={`intent-badge intent-${input.classification}`}>
+                      {classes[input.classification]}
+                    </span>{' '}
+                    {input.content}
+                    {input.source_text && (
+                      <>
+                        {' '}
+                        · <q>{input.source_text}</q>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {!!version.directions.length && (
+            <section aria-label="历史方向">
+              <h4>创作方向</h4>
+              <ul>
+                {version.directions.map(({ id, generation, disposition, input }) => (
+                  <li key={id}>
+                    <strong>{input.title}</strong> · 第 {generation} 轮 ·{' '}
+                    {dispositions[disposition]}
+                    {version.selected.includes(id) && ' · 已选入蓝图'}
+                    <p>{input.premise}</p>
+                    <p>{input.potential}</p>
+                    {!!input.risks.length && <p>风险：{input.risks.join('；')}</p>}
+                    {!!input.questions.length && <p>待确认：{input.questions.join('；')}</p>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {version.confirmed_text && (
+            <label>
+              已确认内容
+              <textarea readOnly rows={6} value={version.confirmed_text} />
+            </label>
+          )}
+        </>
+      )}
+    </details>
+  );
 }
 
 export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly: boolean }) {
@@ -271,7 +331,9 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
           </button>
         )}
       </div>
-      {entry && entry.version > 1 && <BlueprintHistory key={`${entry.id}:${entry.version}`} scope={scope} head={entry} />}
+      {entry && entry.version > 1 && (
+        <BlueprintHistory key={`${entry.id}:${entry.version}`} scope={scope} head={entry} />
+      )}
       {!entry && !readOnly && (
         <form
           onSubmit={(event) => {
@@ -330,7 +392,11 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                     all.map((value, i) => (i === index ? { ...value, ...update } : value)),
                   );
                 return (
-                  <fieldset key={index} disabled={writeDisabled} className={`intent-fieldset intent-${item.classification}`}>
+                  <fieldset
+                    key={index}
+                    disabled={writeDisabled}
+                    className={`intent-fieldset intent-${item.classification}`}
+                  >
                     <legend>
                       意图 {index + 1} ·{' '}
                       <span className={`intent-badge intent-${item.classification}`}>
@@ -464,7 +530,9 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       disabled={busy}
                       onClick={() => {
                         setDirections(
-                          current.length ? current.map(({ input }) => input) : [newDirection(), newDirection()],
+                          current.length
+                            ? current.map(({ input }) => input)
+                            : [newDirection(), newDirection()],
                         );
                         setEditingDirections(false);
                       }}
@@ -591,7 +659,11 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                 <h3>方向候选（第 {entry.generation} 轮）</h3>
                 {!readOnly && (
                   <>
-                    <button type="button" disabled={busy} onClick={() => setEditingDirections(true)}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setEditingDirections(true)}
+                    >
                       修改方向候选
                     </button>
                     <button
@@ -711,10 +783,13 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                           .map(
                             (item) =>
                               `【${item.input.title}】\n核心设想：${item.input.premise}\n叙事潜力：${item.input.potential}` +
-                              (item.input.questions.length ? `\n待确认：${item.input.questions.join('；')}` : ''),
+                              (item.input.questions.length
+                                ? `\n待确认：${item.input.questions.join('；')}`
+                                : ''),
                           )
                           .join('\n\n');
-                        if (text.trim() && !window.confirm('用所选方向组合内容覆盖当前确认正文？')) return;
+                        if (text.trim() && !window.confirm('用所选方向组合内容覆盖当前确认正文？'))
+                          return;
                         setText(composed);
                       }}
                     >
@@ -742,7 +817,9 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
               <h3>作者确认的蓝图</h3>
               <p className="workbench-editor-footer">
                 版本 {entry.version} · 第 {entry.generation} 轮方向
-                {entry.confirmed_at ? ` · 确认于 ${new Date(entry.confirmed_at).toLocaleString()}` : ''}
+                {entry.confirmed_at
+                  ? ` · 确认于 ${new Date(entry.confirmed_at).toLocaleString()}`
+                  : ''}
               </p>
               <pre>{entry.confirmed_text}</pre>
               {entry.replacement && (
@@ -763,7 +840,11 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                         </span>
                       )}{' '}
                       {intentName(anchor.intent_id)}
-                      {found?.input.source_text && <>（原文：<q>{found.input.source_text}</q>）</>}
+                      {found?.input.source_text && (
+                        <>
+                          （原文：<q>{found.input.source_text}</q>）
+                        </>
+                      )}
                       {anchor.direction_ids.length > 0 &&
                         ` → ${anchor.direction_ids.map(directionName).join('、')}`}
                     </li>

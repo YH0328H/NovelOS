@@ -85,8 +85,16 @@ const states: Record<string, string> = {
 const targetLabels = { canon: '正史', memory: '受保护记忆', batch: '正史与受保护记忆' };
 type ApprovalPage = DesktopOperations['proposal.queue'][1];
 
-export function Approvals({ scope, readOnly = false, proposalId, queueOnly = false }: {
-  scope: Scope; readOnly?: boolean; proposalId?: string; queueOnly?: boolean;
+export function Approvals({
+  scope,
+  readOnly = false,
+  proposalId,
+  queueOnly = false,
+}: {
+  scope: Scope;
+  readOnly?: boolean;
+  proposalId?: string;
+  queueOnly?: boolean;
 }) {
   const { projectId, branchId } = scope;
   const [queue, setQueue] = useState<'pending' | 'all'>(queueOnly ? 'pending' : 'all');
@@ -99,7 +107,8 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const list = useCallback(
-    (before: string | null = null) => workspace('proposal.queue', { projectId, branchId, queue, before }),
+    (before: string | null = null) =>
+      workspace('proposal.queue', { projectId, branchId, queue, before }),
     [projectId, branchId, queue],
   );
   useEffect(() => {
@@ -123,10 +132,16 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
     setError('');
     setNote('');
     void workspace('proposal.read', { projectId, branchId, proposalId }).then(
-      (item) => { if (active) setDetail(item); },
-      (cause: unknown) => { if (active) setError(explain(cause)); },
+      (item) => {
+        if (active) setDetail(item);
+      },
+      (cause: unknown) => {
+        if (active) setError(explain(cause));
+      },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [projectId, branchId, proposalId]);
   async function run(work: () => Promise<void>) {
     if (busy) return;
@@ -149,70 +164,91 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
     <section aria-label="审批中心">
       <h2>审批中心</h2>
       {error && <p role="alert">{error}</p>}
-      {!queueOnly && !readOnly && <form
-        className="work-editor"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run(async () => {
-            const args = { ...scope, commandId: crypto.randomUUID() };
-            const id =
-              target === 'batch'
-                ? await workspace('proposal.createBatch', { ...args, canon: content, memory })
-                : await workspace('proposal.create', { ...args, target, content });
-            setContent('');
-            setMemory('');
-            setPage(await list());
-            await select(id);
-          });
-        }}
-      >
-        <label>
-          受保护目标{' '}
-          <select
-            disabled={busy || readOnly}
-            value={target}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (value === 'batch' || value === 'canon' || value === 'memory') setTarget(value);
-            }}
-          >
-            <option value="canon">正史</option>
-            <option value="memory">受保护记忆</option>
-            <option value="batch">正史和受保护记忆</option>
-          </select>
-        </label>
-        <label>
-          {target === 'batch' ? '正史替换为' : '替换为'}
-          <textarea
-            required
-            disabled={busy || readOnly}
-            value={content}
-            onChange={(event) => setContent(event.target.value)}
-          />
-        </label>
-        {target === 'batch' && (
+      {!queueOnly && !readOnly && (
+        <form
+          className="work-editor"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run(async () => {
+              const args = { ...scope, commandId: crypto.randomUUID() };
+              const id =
+                target === 'batch'
+                  ? await workspace('proposal.createBatch', { ...args, canon: content, memory })
+                  : await workspace('proposal.create', { ...args, target, content });
+              setContent('');
+              setMemory('');
+              setPage(await list());
+              await select(id);
+            });
+          }}
+        >
           <label>
-            受保护记忆替换为
+            受保护目标{' '}
+            <select
+              disabled={busy || readOnly}
+              value={target}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === 'batch' || value === 'canon' || value === 'memory') setTarget(value);
+              }}
+            >
+              <option value="canon">正史</option>
+              <option value="memory">受保护记忆</option>
+              <option value="batch">正史和受保护记忆</option>
+            </select>
+          </label>
+          <label>
+            {target === 'batch' ? '正史替换为' : '替换为'}
             <textarea
               required
               disabled={busy || readOnly}
-              value={memory}
-              onChange={(event) => setMemory(event.target.value)}
+              value={content}
+              onChange={(event) => setContent(event.target.value)}
             />
           </label>
-        )}
-        <button disabled={busy || readOnly}>建立提案草稿</button>
-      </form>}
+          {target === 'batch' && (
+            <label>
+              受保护记忆替换为
+              <textarea
+                required
+                disabled={busy || readOnly}
+                value={memory}
+                onChange={(event) => setMemory(event.target.value)}
+              />
+            </label>
+          )}
+          <button disabled={busy || readOnly}>建立提案草稿</button>
+        </form>
+      )}
       <div className="work-row" role="group" aria-label="提案筛选">
-        {(['pending', 'all'] as const).map((value) => <button key={value} type="button" disabled={busy}
-          aria-pressed={queue === value} onClick={() => {
-            if (queue === value) return;
-            setPage(undefined); setError(''); setQueue(value);
-          }}>{value === 'pending' ? '待处理' : '全部提案'}</button>)}
-        <button type="button" disabled={busy} onClick={() => void run(async () => {
-          setPage(await list());
-          if (detail) await select(detail.proposal.id);
-        })}>刷新</button>
+        {(['pending', 'all'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            disabled={busy}
+            aria-pressed={queue === value}
+            onClick={() => {
+              if (queue === value) return;
+              setPage(undefined);
+              setError('');
+              setQueue(value);
+            }}
+          >
+            {value === 'pending' ? '待处理' : '全部提案'}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              setPage(await list());
+              if (detail) await select(detail.proposal.id);
+            })
+          }
+        >
+          刷新
+        </button>
       </div>
       <label>
         提案{' '}
@@ -227,23 +263,37 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
           <option value="" disabled>
             {!page ? '正在读取提案' : page.items.length ? '选择提案' : '没有匹配的提案'}
           </option>
-          {detail && !page?.items.some(({ id }) => id === detail.proposal.id) &&
-            <option value={detail.proposal.id}>当前提案 · {states[state] ?? state}</option>}
+          {detail && !page?.items.some(({ id }) => id === detail.proposal.id) && (
+            <option value={detail.proposal.id}>当前提案 · {states[state] ?? state}</option>
+          )}
           {page?.items.map(({ id, target, title, state, updatedAt }) => (
             <option value={id} key={id}>
-              {title ?? targetLabels[target]} · {states[state] ?? state} · {new Date(updatedAt).toLocaleString()}
+              {title ?? targetLabels[target]} · {states[state] ?? state} ·{' '}
+              {new Date(updatedAt).toLocaleString()}
             </option>
           ))}
         </select>
       </label>
-      {page?.next && <button type="button" disabled={busy} onClick={() => void run(async () => {
-        const next = await list(page.next);
-        setPage({ ...next, items: [...page.items, ...next.items] });
-      })}>加载更多提案</button>}
+      {page?.next && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              const next = await list(page.next);
+              setPage({ ...next, items: [...page.items, ...next.items] });
+            })
+          }
+        >
+          加载更多提案
+        </button>
+      )}
       {detail && (
         <>
           <div className="work-row" role="status">
-            <span className={`workbench-pill ${state === 'Applied' ? 'ok' : state === 'Approved' ? 'warn' : ''}`}>
+            <span
+              className={`workbench-pill ${state === 'Applied' ? 'ok' : state === 'Approved' ? 'warn' : ''}`}
+            >
               {states[state] ?? state}
             </span>
             <span>高风险受保护变更 · {detail.changes.length} 个目标</span>
@@ -252,7 +302,8 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
             <div className="approval-apply-callout" role="status">
               <strong>已批准，但尚未生效（Approved ≠ Applied）</strong>
               <p>
-                按 ADR-001 规则，批准仅表示审查通过，尚未写入正式正史或受保护记忆。请核对下方行级差异后，点击「执行正式提交（Apply）」完成正式写入。
+                按 ADR-001
+                规则，批准仅表示审查通过，尚未写入正式正史或受保护记忆。请核对下方行级差异后，点击「执行正式提交（Apply）」完成正式写入。
               </p>
             </div>
           )}
@@ -266,9 +317,13 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
                     : '受保护记忆'}
                 {' · '}基准版本 {change.base}
               </h3>
-              {change.subject && <p>{change.subject.restore_version === null
-                ? `来源：档案版本 ${change.subject.draft_version}${change.subject.manuscript_revision === null ? '' : ` · 正文版本 ${change.subject.manuscript_revision}`}`
-                : `恢复正史版本 ${change.subject.restore_version}`}</p>}
+              {change.subject && (
+                <p>
+                  {change.subject.restore_version === null
+                    ? `来源：档案版本 ${change.subject.draft_version}${change.subject.manuscript_revision === null ? '' : ` · 正文版本 ${change.subject.manuscript_revision}`}`
+                    : `恢复正史版本 ${change.subject.restore_version}`}
+                </p>
+              )}
               <LineDiffView beforeText={change.before_text} afterText={change.after_text} />
             </section>
           ))}

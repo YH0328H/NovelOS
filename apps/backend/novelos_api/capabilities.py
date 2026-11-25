@@ -120,7 +120,9 @@ class SkillRegistry:
         *,
         role: object = None,
     ) -> dict:
-        valid_role = isinstance(role, str) and role in SPECIALISTS if self._extra_columns else role is None
+        valid_role = (
+            isinstance(role, str) and role in SPECIALISTS if self._extra_columns else role is None
+        )
         if (
             (identifier is None) != (expected == 0)
             or not isinstance(name, str)
@@ -160,10 +162,7 @@ class SkillRegistry:
             if prior is not None:
                 if (prior.project_id, prior.branch_id) != (values["project"], values["branch"]):
                     raise Conflict()
-                if any(
-                    prior[key] != values[key]
-                    for key in self._fields.split(",") if key != "at"
-                ):
+                if any(prior[key] != values[key] for key in self._fields.split(",") if key != "at"):
                     raise Conflict()
                 return self._view({key: prior[key] for key in self._fields.split(",")})
             head = self._fetch(db, identifier or command, None)

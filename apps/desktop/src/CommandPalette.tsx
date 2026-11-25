@@ -31,7 +31,8 @@ export function CommandPalette({ open, onClose, currentPage }: Props) {
 
   useEffect(() => {
     if (open) {
-      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery('');
       setActiveIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
@@ -72,6 +73,11 @@ export function CommandPalette({ open, onClose, currentPage }: Props) {
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      inputRef.current?.focus();
       return;
     }
     if (!filtered.length) return;

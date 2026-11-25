@@ -108,7 +108,9 @@ export function ManuscriptImport({
     <details className="story-history" aria-label="批量导入长篇存稿">
       <summary>批量导入存稿并自动拆章（Markdown / TXT）</summary>
       <p className="workbench-editor-footer">
-        选择本地 UTF-8 长篇稿件，预览拆章结果并确认后，批量写入当前分支的章节草稿（普通写入，不会自动进入正史 Canon）。
+        选择本地 UTF-8
+        长篇稿件，预览拆章结果并确认后，批量写入当前分支的章节草稿（普通写入，不会自动进入正史
+        Canon）。
       </p>
       <div className="work-row">
         <label>
@@ -181,7 +183,9 @@ export function ManuscriptImport({
               文件：{fileName} · 预计拆分为 {parsed.chapters.length} 章
             </span>
             {hasOversized && (
-              <span className="workbench-pill warn">存在单章超过 256 KiB 上限，请先拆分后再导入</span>
+              <span className="workbench-pill warn">
+                存在单章超过 256 KiB 上限，请先拆分后再导入
+              </span>
             )}
           </div>
           <ul className="workbench-context-list">

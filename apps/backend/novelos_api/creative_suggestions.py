@@ -142,7 +142,9 @@ class CreativeSuggestions:
                     item.potential,
                     tuple(item.risks),
                     tuple(item.questions),
-                    tuple(blueprint.intents[index].id for index in dict.fromkeys(item.intent_indices)),
+                    tuple(
+                        blueprint.intents[index].id for index in dict.fromkeys(item.intent_indices)
+                    ),
                 )
                 for item in parsed
             )

@@ -55,13 +55,24 @@ const empty = (kind: StoryKind): StoryDraft => ({
 });
 
 const connectionPages: Record<StoryKind, string> = {
-  character: 'characters', character_relationship: 'characters', world_entity: 'world',
-  story_arc: 'plot', chapter: 'writing', narrative_event: 'timeline',
-  story_fact: 'plot', foreshadowing: 'plot',
+  character: 'characters',
+  character_relationship: 'characters',
+  world_entity: 'world',
+  story_arc: 'plot',
+  chapter: 'writing',
+  narrative_event: 'timeline',
+  story_fact: 'plot',
+  foreshadowing: 'plot',
 };
 
-function StoryRelations({ scope, record, canLeave }: {
-  scope: Scope; record: StoryDraftRevision; canLeave: () => boolean;
+function StoryRelations({
+  scope,
+  record,
+  canLeave,
+}: {
+  scope: Scope;
+  record: StoryDraftRevision;
+  canLeave: () => boolean;
 }) {
   const [graph, setGraph] = useState<StoryConnections>();
   const [busy, setBusy] = useState(false);
@@ -69,40 +80,82 @@ function StoryRelations({ scope, record, canLeave }: {
 
   async function load(after: string | null) {
     if (busy) return;
-    setBusy(true); setError('');
+    setBusy(true);
+    setError('');
     try {
       const result = await workspace('story.connections', { ...scope, id: record.id, after });
       if (result.version !== record.version) throw 'CONFLICT';
-      setGraph((previous) => after && previous
-        ? { ...result, outgoing: previous.outgoing, incoming: [...previous.incoming, ...result.incoming] }
-        : result);
-    } catch (cause) { setError(explain(cause)); }
-    finally { setBusy(false); }
+      setGraph((previous) =>
+        after && previous
+          ? {
+              ...result,
+              outgoing: previous.outgoing,
+              incoming: [...previous.incoming, ...result.incoming],
+            }
+          : result,
+      );
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
   }
 
   function edges(items: StoryConnection[], incoming: boolean) {
     if (!items.length) return <p>无</p>;
-    return <ul>{items.map((item) => <li key={`${item.id}:${item.role}`}>
-      <a href={`#/${connectionPages[item.kind]}?id=${item.id}&version=${item.version}`}
-        onClick={(event) => { if (!canLeave()) event.preventDefault(); }}>
-        {item.title}
-      </a>{' · '}{rules[incoming ? item.kind : record.kind]?.[item.role]?.name ?? item.role}
-      {' · '}{kinds[item.kind]}
-    </li>)}</ul>;
+    return (
+      <ul>
+        {items.map((item) => (
+          <li key={`${item.id}:${item.role}`}>
+            <a
+              href={`#/${connectionPages[item.kind]}?id=${item.id}&version=${item.version}`}
+              onClick={(event) => {
+                if (!canLeave()) event.preventDefault();
+              }}
+            >
+              {item.title}
+            </a>
+            {' · '}
+            {rules[incoming ? item.kind : record.kind]?.[item.role]?.name ?? item.role}
+            {' · '}
+            {kinds[item.kind]}
+          </li>
+        ))}
+      </ul>
+    );
   }
 
-  return <details className="story-history" aria-busy={busy}
-    onToggle={(event) => { if (event.currentTarget.open && !graph && !error) void load(null); }}>
-    <summary>档案关联（草稿）</summary>
-    {busy && <p role="status">正在读取关联…</p>}
-    {error && <p role="alert">{error}</p>}
-    {(graph || error) && <button type="button" disabled={busy} onClick={() => void load(null)}>刷新关联</button>}
-    {graph && <>
-      <h3>此档案引用</h3>{edges(graph.outgoing, false)}
-      <h3>引用此档案</h3>{edges(graph.incoming, true)}
-      {graph.next && <button type="button" disabled={busy} onClick={() => void load(graph.next)}>加载更多引用</button>}
-    </>}
-  </details>;
+  return (
+    <details
+      className="story-history"
+      aria-busy={busy}
+      onToggle={(event) => {
+        if (event.currentTarget.open && !graph && !error) void load(null);
+      }}
+    >
+      <summary>档案关联（草稿）</summary>
+      {busy && <p role="status">正在读取关联…</p>}
+      {error && <p role="alert">{error}</p>}
+      {(graph || error) && (
+        <button type="button" disabled={busy} onClick={() => void load(null)}>
+          刷新关联
+        </button>
+      )}
+      {graph && (
+        <>
+          <h3>此档案引用</h3>
+          {edges(graph.outgoing, false)}
+          <h3>引用此档案</h3>
+          {edges(graph.incoming, true)}
+          {graph.next && (
+            <button type="button" disabled={busy} onClick={() => void load(graph.next)}>
+              加载更多引用
+            </button>
+          )}
+        </>
+      )}
+    </details>
+  );
 }
 
 export function StoryWorkspace({
@@ -222,7 +275,9 @@ export function StoryWorkspace({
   const links = Object.entries(rules[draft.kind] ?? {});
   const visible = records
     .filter((item) => item.kind === category)
-    .filter((item) => !chaptersOnly || !arcFilter || (item.references.arc ?? []).includes(arcFilter))
+    .filter(
+      (item) => !chaptersOnly || !arcFilter || (item.references.arc ?? []).includes(arcFilter),
+    )
     .sort(
       (a, b) => (a.order ?? -1) - (b.order ?? -1) || (a.id < b.id ? -1 : a.id === b.id ? 0 : 1),
     );
@@ -260,9 +315,10 @@ export function StoryWorkspace({
       const item = await workspace('story.head', { ...scope, id: target.id });
       if (chaptersOnly && item.kind !== 'chapter') throw 'NOT_FOUND';
       if (allowedKinds && !allowedKinds.includes(item.kind)) throw 'NOT_FOUND';
-      const historical = target.version !== item.version
-        ? await workspace('story.read', { ...scope, id: target.id, version: target.version })
-        : undefined;
+      const historical =
+        target.version !== item.version
+          ? await workspace('story.read', { ...scope, id: target.id, version: target.version })
+          : undefined;
       if (category !== item.kind) await load(null, item.kind);
       setCategory(item.kind);
       open(item, item.kind);
@@ -304,22 +360,32 @@ export function StoryWorkspace({
       </p>
       {error && <p role="alert">{error}</p>}
       {chaptersOnly && (
-        <ManuscriptImport scope={scope} readOnly={readOnly} onImported={() => void run(() => load(null))} />
+        <ManuscriptImport
+          scope={scope}
+          readOnly={readOnly}
+          onImported={() => void run(() => load(null))}
+        />
       )}
-      <nav className="work-row" aria-label="档案类型" hidden={chaptersOnly || allowedKinds?.length === 1}>
-        {(Object.entries(kinds) as [StoryKind, string][]).filter(([kind]) => !allowedKinds || allowedKinds.includes(kind)).map(([kind, name]) => (
-          <button
-            type="button"
-            key={kind}
-            aria-pressed={category === kind}
-            disabled={busy}
-            onClick={() => {
-              if (category !== kind) select(undefined, kind);
-            }}
-          >
-            {name}
-          </button>
-        ))}
+      <nav
+        className="work-row"
+        aria-label="档案类型"
+        hidden={chaptersOnly || allowedKinds?.length === 1}
+      >
+        {(Object.entries(kinds) as [StoryKind, string][])
+          .filter(([kind]) => !allowedKinds || allowedKinds.includes(kind))
+          .map(([kind, name]) => (
+            <button
+              type="button"
+              key={kind}
+              aria-pressed={category === kind}
+              disabled={busy}
+              onClick={() => {
+                if (category !== kind) select(undefined, kind);
+              }}
+            >
+              {name}
+            </button>
+          ))}
       </nav>
       <div className={chaptersOnly ? 'writing-workbench' : 'story-columns'}>
         <div className={chaptersOnly ? 'workbench-left' : undefined}>
@@ -393,13 +459,22 @@ export function StoryWorkspace({
               {chaptersOnly && arcFilter && (
                 <div className="work-row">
                   <span className="workbench-pill">
-                    已按故事线筛选：{arcs.find((item) => item.id === arcFilter)?.title ?? arcFilter.slice(0, 8)}
+                    已按故事线筛选：
+                    {arcs.find((item) => item.id === arcFilter)?.title ?? arcFilter.slice(0, 8)}
                   </span>
-                  <button type="button" onClick={() => setArcFilter('')}>清除筛选</button>
+                  <button type="button" onClick={() => setArcFilter('')}>
+                    清除筛选
+                  </button>
                 </div>
               )}
               {visible.length === 0 && !busy && (
-                <p>{error ? '未能载入档案。' : arcFilter ? '该故事线下暂无关联章节。' : '暂无此类型档案。'}</p>
+                <p>
+                  {error
+                    ? '未能载入档案。'
+                    : arcFilter
+                      ? '该故事线下暂无关联章节。'
+                      : '暂无此类型档案。'}
+                </p>
               )}
               <ul className="story-records">
                 {visible.map((item) => (
@@ -429,8 +504,8 @@ export function StoryWorkspace({
             </>
           )}
         </div>
-        {(!readOnly || current) && (
-          chaptersOnly && current?.kind === 'chapter' ? (
+        {(!readOnly || current) &&
+          (chaptersOnly && current?.kind === 'chapter' ? (
             <ChapterWriter
               key={`${current.id}:${current.version}`}
               target={{ ...scope, id: current.id, version: current.version }}
@@ -439,7 +514,10 @@ export function StoryWorkspace({
               workflowId={workflowId}
               metaSlot={
                 <details className="story-history" open={changed || undefined}>
-                  <summary>章节档案与关联设置 · 版本 {current.version}{changed ? '（有未保存修改）' : ''}</summary>
+                  <summary>
+                    章节档案与关联设置 · 版本 {current.version}
+                    {changed ? '（有未保存修改）' : ''}
+                  </summary>
                   <form
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -462,8 +540,11 @@ export function StoryWorkspace({
                         open(item);
                         setRecords([]);
                         setCursor(null);
-                        try { await load(null); }
-                        finally { setNotice(`已保存版本 ${item.version}`); }
+                        try {
+                          await load(null);
+                        } finally {
+                          setNotice(`已保存版本 ${item.version}`);
+                        }
                       });
                     }}
                   >
@@ -517,21 +598,43 @@ export function StoryWorkspace({
                           return { ...value, references };
                         });
                       return (
-                        <StoryLinkPicker key={`${projectId}:${branchId}:${current.id}:${key}`}
-                          scope={scope} rule={rule} ids={chosen} disabled={busy}
-                          onChange={readOnly ? undefined : update} />
+                        <StoryLinkPicker
+                          key={`${projectId}:${branchId}:${current.id}:${key}`}
+                          scope={scope}
+                          rule={rule}
+                          ids={chosen}
+                          disabled={busy}
+                          onChange={readOnly ? undefined : update}
+                        />
                       );
                     })}
-                    <StoryMedia key={current.id} scope={scope} links={draft.references.media ?? []}
-                      disabled={busy} onChange={readOnly ? undefined : (ids) => setDraft((value) => {
-                        const references = { ...value.references };
-                        if (ids.length) references.media = ids;
-                        else delete references.media;
-                        return { ...value, references };
-                      })} />
-                    {!readOnly && <button disabled={busy || !valid || !changed}>保存章节档案</button>}
+                    <StoryMedia
+                      key={current.id}
+                      scope={scope}
+                      links={draft.references.media ?? []}
+                      disabled={busy}
+                      onChange={
+                        readOnly
+                          ? undefined
+                          : (ids) =>
+                              setDraft((value) => {
+                                const references = { ...value.references };
+                                if (ids.length) references.media = ids;
+                                else delete references.media;
+                                return { ...value, references };
+                              })
+                      }
+                    />
+                    {!readOnly && (
+                      <button disabled={busy || !valid || !changed}>保存章节档案</button>
+                    )}
                   </form>
-                  <StoryRelations key={`${current.id}:${current.version}`} scope={scope} record={current} canLeave={canLeave} />
+                  <StoryRelations
+                    key={`${current.id}:${current.version}`}
+                    scope={scope}
+                    record={current}
+                    canLeave={canLeave}
+                  />
                 </details>
               }
             />
@@ -559,8 +662,11 @@ export function StoryWorkspace({
                     open(item);
                     setRecords([]);
                     setCursor(null);
-                    try { await load(null); }
-                    finally { setNotice(`已保存版本 ${item.version}`); }
+                    try {
+                      await load(null);
+                    } finally {
+                      setNotice(`已保存版本 ${item.version}`);
+                    }
                   });
                 }}
               >
@@ -621,18 +727,33 @@ export function StoryWorkspace({
                       return { ...value, references };
                     });
                   return (
-                    <StoryLinkPicker key={`${projectId}:${branchId}:${current?.id ?? draft.kind}:${key}`}
-                      scope={scope} rule={rule} ids={chosen} disabled={busy}
-                      onChange={readOnly ? undefined : update} />
+                    <StoryLinkPicker
+                      key={`${projectId}:${branchId}:${current?.id ?? draft.kind}:${key}`}
+                      scope={scope}
+                      rule={rule}
+                      ids={chosen}
+                      disabled={busy}
+                      onChange={readOnly ? undefined : update}
+                    />
                   );
                 })}
-                <StoryMedia key={current?.id ?? 'new'} scope={scope} links={draft.references.media ?? []}
-                  disabled={busy} onChange={readOnly ? undefined : (ids) => setDraft((value) => {
-                    const references = { ...value.references };
-                    if (ids.length) references.media = ids;
-                    else delete references.media;
-                    return { ...value, references };
-                  })} />
+                <StoryMedia
+                  key={current?.id ?? 'new'}
+                  scope={scope}
+                  links={draft.references.media ?? []}
+                  disabled={busy}
+                  onChange={
+                    readOnly
+                      ? undefined
+                      : (ids) =>
+                          setDraft((value) => {
+                            const references = { ...value.references };
+                            if (ids.length) references.media = ids;
+                            else delete references.media;
+                            return { ...value, references };
+                          })
+                  }
+                />
                 {!readOnly && <button disabled={busy || !valid || !changed}>保存档案</button>}
               </form>
               {current?.kind === 'chapter' && (
@@ -645,9 +766,20 @@ export function StoryWorkspace({
                 />
               )}
               {current && current.kind !== 'chapter' && (
-                <EntityCanon key={current.id} source={{ ...scope, id: current.id, version: current.version, revision: null }} readOnly={readOnly} />
+                <EntityCanon
+                  key={current.id}
+                  source={{ ...scope, id: current.id, version: current.version, revision: null }}
+                  readOnly={readOnly}
+                />
               )}
-              {current && <StoryRelations key={`${current.id}:${current.version}`} scope={scope} record={current} canLeave={canLeave} />}
+              {current && (
+                <StoryRelations
+                  key={`${current.id}:${current.version}`}
+                  scope={scope}
+                  record={current}
+                  canLeave={canLeave}
+                />
+              )}
               {current && current.version > 1 && (
                 <section className="story-history" aria-label="档案旧版本">
                   <div className="work-row">
@@ -691,23 +823,41 @@ export function StoryWorkspace({
                         版本 {previous.version} · {previous.title}
                       </p>
                       <p className="story-notes">{previous.notes || '无笔记'}</p>
-                      {!!previous.references.media?.length && <StoryMedia key={previous.version} scope={scope} links={previous.references.media} />}
+                      {!!previous.references.media?.length && (
+                        <StoryMedia
+                          key={previous.version}
+                          scope={scope}
+                          links={previous.references.media}
+                        />
+                      )}
                     </div>
                   )}
                 </section>
               )}
             </div>
-          )
-        )}
+          ))}
       </div>
     </section>
   );
 }
 
-function StoryLinkPicker({ scope, rule, ids, disabled, onChange }: {
-  scope: Scope; rule: LinkRule; ids: string[]; disabled: boolean; onChange?: (ids: string[]) => void;
+function StoryLinkPicker({
+  scope,
+  rule,
+  ids,
+  disabled,
+  onChange,
+}: {
+  scope: Scope;
+  rule: LinkRule;
+  ids: string[];
+  disabled: boolean;
+  onChange?: (ids: string[]) => void;
 }) {
-  const [page, setPage] = useState<{ items: Pick<StoryDraftRevision, 'id' | 'title' | 'order'>[]; next: string | null }>();
+  const [page, setPage] = useState<{
+    items: Pick<StoryDraftRevision, 'id' | 'title' | 'order'>[];
+    next: string | null;
+  }>();
   const [search, setSearch] = useState('');
   const [titles, setTitles] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -718,16 +868,23 @@ function StoryLinkPicker({ scope, rule, ids, disabled, onChange }: {
   useEffect(() => {
     if (!missing) return;
     let active = true;
-    void Promise.allSettled(missing.split(',').map((id) =>
-      workspace('story.head', { projectId, branchId, id }),
-    )).then((results) => {
+    void Promise.allSettled(
+      missing.split(',').map((id) => workspace('story.head', { projectId, branchId, id })),
+    ).then((results) => {
       if (!active) return;
       setUnavailable(results.some((result) => result.status === 'rejected'));
-      setTitles((old) => ({ ...old, ...Object.fromEntries(results.flatMap((result) =>
-        result.status === 'fulfilled' ? [[result.value.id, result.value.title]] : [],
-      )) }));
+      setTitles((old) => ({
+        ...old,
+        ...Object.fromEntries(
+          results.flatMap((result) =>
+            result.status === 'fulfilled' ? [[result.value.id, result.value.title]] : [],
+          ),
+        ),
+      }));
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [missing, projectId, branchId]);
 
   async function load(after: string | null, keyword = search) {
@@ -736,68 +893,130 @@ function StoryLinkPicker({ scope, rule, ids, disabled, onChange }: {
     try {
       const trimmed = keyword.trim();
       if (trimmed) {
-        const found = await workspace('story.search', { ...scope, query: trimmed, after, kind: rule.kind });
-        setPage({ items: found.items.map((item) => ({ id: item.id, title: item.title, order: null })), next: found.next });
+        const found = await workspace('story.search', {
+          ...scope,
+          query: trimmed,
+          after,
+          kind: rule.kind,
+        });
+        setPage({
+          items: found.items.map((item) => ({ id: item.id, title: item.title, order: null })),
+          next: found.next,
+        });
       } else {
         setPage(await workspace('story.listKind', { ...scope, kind: rule.kind, after }));
       }
-    } catch (cause) { setError(explain(cause)); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const options = page?.items.filter((item) => !ids.includes(item.id));
-  return <fieldset disabled={disabled} aria-busy={busy}>
-    <legend>{rule.name}{rule.min > 0 ? `（${ids.length}/${rule.min}）` : ''}</legend>
-    {!!ids.length && <ul className="story-links">{ids.map((id) => {
-      const label = titles[id] ?? `档案 ${id.slice(0, 8)}`;
-      return <li className="work-row" key={id}>
-        <span className="workbench-pill" title={id}>{label}</span>
-        {onChange && <button type="button" aria-label={`移除关联：${label}`}
-          onClick={() => onChange(ids.filter((value) => value !== id))}>移除</button>}
-      </li>;
-    })}</ul>}
-    {missing && unavailable && <p role="status">部分关联档案的名称无法读取。</p>}
-    {onChange && ids.length < rule.max && <div className="work-row">
-      <input
-        type="search"
-        aria-label={`按名称检索${rule.name}`}
-        placeholder={`按名称检索${rule.name}…`}
-        maxLength={120}
-        value={search}
-        disabled={busy}
-        onChange={(event) => setSearch(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            void load(null, event.currentTarget.value);
-          }
-        }}
-      />
-      <button type="button" disabled={busy} onClick={() => void load(null)}>
-        {busy ? '正在读取档案…' : search.trim() ? '检索' : page ? '刷新候选' : `浏览${rule.name}`}
-      </button>
-      {options && <select aria-label={`添加${rule.name}`} disabled={busy || !options.length} value=""
-        onChange={(event) => {
-          const item = options.find((record) => record.id === event.target.value);
-          if (!item) return;
-          setTitles((old) => ({ ...old, [item.id]: item.title }));
-          onChange([...ids, item.id]);
-        }}>
-        <option value="">{options.length ? `选择添加${rule.name}（${options.length} 项）` : '没有匹配的可选档案'}</option>
-        {options.map((item) => <option key={item.id} value={item.id}>
-          {item.order === null ? '' : `${item.order} · `}{item.title}
-        </option>)}
-      </select>}
-      {page?.next && <button type="button" disabled={busy} onClick={() => void load(page.next)}>
-        下一页
-      </button>}
-    </div>}
-    {error && <p role="alert">{error}</p>}
-  </fieldset>;
+  return (
+    <fieldset disabled={disabled} aria-busy={busy}>
+      <legend>
+        {rule.name}
+        {rule.min > 0 ? `（${ids.length}/${rule.min}）` : ''}
+      </legend>
+      {!!ids.length && (
+        <ul className="story-links">
+          {ids.map((id) => {
+            const label = titles[id] ?? `档案 ${id.slice(0, 8)}`;
+            return (
+              <li className="work-row" key={id}>
+                <span className="workbench-pill" title={id}>
+                  {label}
+                </span>
+                {onChange && (
+                  <button
+                    type="button"
+                    aria-label={`移除关联：${label}`}
+                    onClick={() => onChange(ids.filter((value) => value !== id))}
+                  >
+                    移除
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {missing && unavailable && <p role="status">部分关联档案的名称无法读取。</p>}
+      {onChange && ids.length < rule.max && (
+        <div className="work-row">
+          <input
+            type="search"
+            aria-label={`按名称检索${rule.name}`}
+            placeholder={`按名称检索${rule.name}…`}
+            maxLength={120}
+            value={search}
+            disabled={busy}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void load(null, event.currentTarget.value);
+              }
+            }}
+          />
+          <button type="button" disabled={busy} onClick={() => void load(null)}>
+            {busy
+              ? '正在读取档案…'
+              : search.trim()
+                ? '检索'
+                : page
+                  ? '刷新候选'
+                  : `浏览${rule.name}`}
+          </button>
+          {options && (
+            <select
+              aria-label={`添加${rule.name}`}
+              disabled={busy || !options.length}
+              value=""
+              onChange={(event) => {
+                const item = options.find((record) => record.id === event.target.value);
+                if (!item) return;
+                setTitles((old) => ({ ...old, [item.id]: item.title }));
+                onChange([...ids, item.id]);
+              }}
+            >
+              <option value="">
+                {options.length
+                  ? `选择添加${rule.name}（${options.length} 项）`
+                  : '没有匹配的可选档案'}
+              </option>
+              {options.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.order === null ? '' : `${item.order} · `}
+                  {item.title}
+                </option>
+              ))}
+            </select>
+          )}
+          {page?.next && (
+            <button type="button" disabled={busy} onClick={() => void load(page.next)}>
+              下一页
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
+  );
 }
 
-function StoryMedia({ scope, links, disabled, onChange }: {
-  scope: Scope; links: string[]; disabled?: boolean; onChange?: (ids: string[]) => void;
+function StoryMedia({
+  scope,
+  links,
+  disabled,
+  onChange,
+}: {
+  scope: Scope;
+  links: string[];
+  disabled?: boolean;
+  onChange?: (ids: string[]) => void;
 }) {
   const [assets, setAssets] = useState<Asset[]>();
   const [loading, setLoading] = useState(false);
@@ -809,34 +1028,94 @@ function StoryMedia({ scope, links, disabled, onChange }: {
   useEffect(() => {
     if (!linked) return;
     let active = true;
-    void workspace('asset.list', { projectId, branchId }).then((items) => {
-      if (active) setAssets(items);
-    }).catch((cause: unknown) => { if (active) setError(explain(cause)); });
-    return () => { active = false; };
+    void workspace('asset.list', { projectId, branchId })
+      .then((items) => {
+        if (active) setAssets(items);
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(explain(cause));
+      });
+    return () => {
+      active = false;
+    };
   }, [projectId, branchId, linked]);
-  return <fieldset disabled={disabled}>
-    <legend>关联素材</legend>
-    {!links.length && <p>未关联素材。</p>}
-    {!!links.length && <ul className="story-links">{links.map((id) => <li className="work-row" key={id}>
-      <span title={id}>{assets?.find((item) => item.id === id)?.name || `素材 ${id.slice(0, 8)}`}</span>
-      <button type="button" aria-expanded={preview === id} onClick={() => setPreview(preview === id ? '' : id)}>
-        {preview === id ? '关闭预览' : '预览'}
-      </button>
-      {onChange && <button type="button" onClick={() => onChange(links.filter((value) => value !== id))}>移除关联</button>}
-    </li>)}</ul>}
-    {preview && links.includes(preview) && <LinkedMediaPreview key={preview} scope={scope} id={preview} />}
-    {onChange && <div className="work-row">
-      <button type="button" disabled={loading || links.length >= 16} onClick={() => {
-        setLoading(true); setError('');
-        void workspace('asset.list', scope).then(setAssets).catch((cause: unknown) => setError(explain(cause)))
-          .finally(() => setLoading(false));
-      }}>{loading ? '正在读取素材…' : assets ? '刷新素材' : '选择分支素材'}</button>
-      {options && <select aria-label="添加关联素材" value="" disabled={loading || links.length >= 16 || !options.length}
-        onChange={(event) => { if (event.currentTarget.value) onChange([...links, event.currentTarget.value]); }}>
-        <option value="">{links.length >= 16 ? '已关联 16 项素材' : options.length ? '添加关联素材' : '没有其他可关联素材'}</option>
-        {options.map((item) => <option key={item.id} value={item.id}>{item.name ? `${item.name} · ${item.id.slice(0, 8)}` : `素材 ${item.id.slice(0, 8)}`}</option>)}
-      </select>}
-    </div>}
-    {error && <p role="alert">{error}</p>}
-  </fieldset>;
+  return (
+    <fieldset disabled={disabled}>
+      <legend>关联素材</legend>
+      {!links.length && <p>未关联素材。</p>}
+      {!!links.length && (
+        <ul className="story-links">
+          {links.map((id) => (
+            <li className="work-row" key={id}>
+              <span title={id}>
+                {assets?.find((item) => item.id === id)?.name || `素材 ${id.slice(0, 8)}`}
+              </span>
+              <button
+                type="button"
+                aria-expanded={preview === id}
+                onClick={() => setPreview(preview === id ? '' : id)}
+              >
+                {preview === id ? '关闭预览' : '预览'}
+              </button>
+              {onChange && (
+                <button
+                  type="button"
+                  onClick={() => onChange(links.filter((value) => value !== id))}
+                >
+                  移除关联
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {preview && links.includes(preview) && (
+        <LinkedMediaPreview key={preview} scope={scope} id={preview} />
+      )}
+      {onChange && (
+        <div className="work-row">
+          <button
+            type="button"
+            disabled={loading || links.length >= 16}
+            onClick={() => {
+              setLoading(true);
+              setError('');
+              void workspace('asset.list', scope)
+                .then(setAssets)
+                .catch((cause: unknown) => setError(explain(cause)))
+                .finally(() => setLoading(false));
+            }}
+          >
+            {loading ? '正在读取素材…' : assets ? '刷新素材' : '选择分支素材'}
+          </button>
+          {options && (
+            <select
+              aria-label="添加关联素材"
+              value=""
+              disabled={loading || links.length >= 16 || !options.length}
+              onChange={(event) => {
+                if (event.currentTarget.value) onChange([...links, event.currentTarget.value]);
+              }}
+            >
+              <option value="">
+                {links.length >= 16
+                  ? '已关联 16 项素材'
+                  : options.length
+                    ? '添加关联素材'
+                    : '没有其他可关联素材'}
+              </option>
+              {options.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name
+                    ? `${item.name} · ${item.id.slice(0, 8)}`
+                    : `素材 ${item.id.slice(0, 8)}`}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
+  );
 }

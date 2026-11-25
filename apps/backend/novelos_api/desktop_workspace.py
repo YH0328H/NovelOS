@@ -115,16 +115,29 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "runtime.contexts": (Command.READ_RUNTIME_PERFORMANCE, {*_BRANCH, "before"}),
     "runtime.capabilities": (Command.READ_CAPABILITY, _BRANCH),
     "connector.discover": (Command.WRITE_CAPABILITY, {*_BRANCH, "endpoint"}),
-    "connector.call": (Command.WRITE_CAPABILITY, {*_BRANCH, "commandId", "endpoint", "name", "revision", "arguments", "confirmed"}),
+    "connector.call": (
+        Command.WRITE_CAPABILITY,
+        {*_BRANCH, "commandId", "endpoint", "name", "revision", "arguments", "confirmed"},
+    ),
     "connector.history": (Command.READ_CAPABILITY, _BRANCH),
     "workflow.restrictionsRead": (Command.READ_WORKFLOW_RESTRICTIONS, _BRANCH),
-    "workflow.definitionRestrictionsRead": (Command.READ_WORKFLOW_RESTRICTIONS, {*_BRANCH, "definition"}),
-    "workflow.definitionRestrictionsSave": (Command.WRITE_WORKFLOW_RESTRICTIONS,
-                                             {*_BRANCH, "definition", "expected", "denied"}),
+    "workflow.definitionRestrictionsRead": (
+        Command.READ_WORKFLOW_RESTRICTIONS,
+        {*_BRANCH, "definition"},
+    ),
+    "workflow.definitionRestrictionsSave": (
+        Command.WRITE_WORKFLOW_RESTRICTIONS,
+        {*_BRANCH, "definition", "expected", "denied"},
+    ),
     "workflow.scopedRestrictionsRead": (Command.READ_WORKFLOW_RESTRICTIONS, {*_BRANCH, "runId"}),
-    "workflow.scopedRestrictionsSave": (Command.WRITE_WORKFLOW_RESTRICTIONS,
-                                         {*_BRANCH, "runId", "level", "expected", "denied"}),
-    "workflow.restrictionsSave": (Command.WRITE_WORKFLOW_RESTRICTIONS, {*_BRANCH, "level", "expected", "denied"}),
+    "workflow.scopedRestrictionsSave": (
+        Command.WRITE_WORKFLOW_RESTRICTIONS,
+        {*_BRANCH, "runId", "level", "expected", "denied"},
+    ),
+    "workflow.restrictionsSave": (
+        Command.WRITE_WORKFLOW_RESTRICTIONS,
+        {*_BRANCH, "level", "expected", "denied"},
+    ),
     "runtime.cacheRead": (Command.READ_CONTEXT_CACHE, set()),
     "runtime.cacheSave": (Command.WRITE_CONTEXT_CACHE, {"expected", "capacity"}),
     "runtime.overview": (Command.READ_COMMAND_OVERVIEW, set()),
@@ -135,9 +148,15 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "skill.list": (Command.READ_CAPABILITY, {*_BRANCH, "after"}),
     "knowledge.list": (Command.READ_KNOWLEDGE_PACK, {*_BRANCH, "after"}),
     "knowledge.read": (Command.READ_KNOWLEDGE_PACK, {*_CHAPTER}),
-    "knowledge.save": (Command.WRITE_KNOWLEDGE_PACK, {*_BRANCH, *_WRITE, "id", "name", "enabled", "members"}),
+    "knowledge.save": (
+        Command.WRITE_KNOWLEDGE_PACK,
+        {*_BRANCH, *_WRITE, "id", "name", "enabled", "members"},
+    ),
     "skill.read": (Command.READ_CAPABILITY, {*_CHAPTER}),
-    "skill.save": (Command.WRITE_CAPABILITY, {*_BRANCH, *_WRITE, "id", "name", "instruction", "enabled"}),
+    "skill.save": (
+        Command.WRITE_CAPABILITY,
+        {*_BRANCH, *_WRITE, "id", "name", "instruction", "enabled"},
+    ),
     "style.read": (Command.READ_STYLE, {*_BRANCH, "layer", "chapterId", "version"}),
     "style.sourceRead": (Command.READ_STYLE, {*_CHAPTER, "chapterId"}),
     "experience.compare": (Command.READ_STORY_DRAFT, {*_BRANCH, "pairs"}),
@@ -151,9 +170,15 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "agent.previewPoll": (Command.CONSULT_SPECIALIST, {*_CHAPTER, "role", "jobId"}),
     "agent.definitionList": (Command.READ_CAPABILITY, {*_BRANCH, "after"}),
     "agent.definitionRead": (Command.READ_CAPABILITY, {*_CHAPTER}),
-    "agent.definitionSave": (Command.WRITE_CAPABILITY, {*_BRANCH, *_WRITE, "id", "name", "instruction", "enabled", "role"}),
+    "agent.definitionSave": (
+        Command.WRITE_CAPABILITY,
+        {*_BRANCH, *_WRITE, "id", "name", "instruction", "enabled", "role"},
+    ),
     "agent.policyRead": (Command.READ_WORKFLOW_RESTRICTIONS, {*_BRANCH, "id"}),
-    "agent.policySave": (Command.WRITE_WORKFLOW_RESTRICTIONS, {*_BRANCH, "id", "expected", "blockGeneration", "blockReview"}),
+    "agent.policySave": (
+        Command.WRITE_WORKFLOW_RESTRICTIONS,
+        {*_BRANCH, "id", "expected", "blockGeneration", "blockReview"},
+    ),
     "analysis.list": (Command.READ_ANALYSIS, {*_BRANCH, "after"}),
     "analysis.read": (Command.READ_ANALYSIS, {*_BRANCH, "id"}),
     "analysis.save": (Command.SAVE_ANALYSIS, {*_CHAPTER, "jobId"}),
@@ -163,7 +188,10 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "workflow.catalog": (Command.READ_WORKFLOW, _BRANCH),
     "workflowPack.list": (Command.READ_WORKFLOW_PACK, {*_BRANCH, "after"}),
     "workflowPack.read": (Command.READ_WORKFLOW_PACK, {*_CHAPTER}),
-    "workflowPack.save": (Command.WRITE_WORKFLOW_PACK, {*_BRANCH, *_WRITE, "id", "name", "enabled", "graph"}),
+    "workflowPack.save": (
+        Command.WRITE_WORKFLOW_PACK,
+        {*_BRANCH, *_WRITE, "id", "name", "enabled", "graph"},
+    ),
     "workflow.read": (Command.READ_WORKFLOW, {*_BRANCH, "runId"}),
     "workflow.start": (
         Command.CONTROL_WORKFLOW,
@@ -178,10 +206,19 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "research.review": (Command.READ_RESEARCH, {*_BRANCH, "id", "version"}),
     "research.reviewQueue": (Command.READ_RESEARCH, {*_BRANCH, "category", "after"}),
     "research.split": (Command.WRITE_RESEARCH, {*_BRANCH, *_WRITE, "id", "boundary", "titles"}),
-    "research.merge": (Command.WRITE_RESEARCH, {*_BRANCH, *_WRITE, "id", "otherId", "otherVersion"}),
-    "research.retireDuplicate": (Command.WRITE_RESEARCH, {*_BRANCH, *_WRITE, "id", "retainId", "retainVersion"}),
+    "research.merge": (
+        Command.WRITE_RESEARCH,
+        {*_BRANCH, *_WRITE, "id", "otherId", "otherVersion"},
+    ),
+    "research.retireDuplicate": (
+        Command.WRITE_RESEARCH,
+        {*_BRANCH, *_WRITE, "id", "retainId", "retainVersion"},
+    ),
     "research.save": (Command.WRITE_RESEARCH, {*_BRANCH, *_WRITE, "id", "note"}),
-    "research.importText": (Command.WRITE_RESEARCH, {*_BRANCH, "commandId", "title", "source", "content"}),
+    "research.importText": (
+        Command.WRITE_RESEARCH,
+        {*_BRANCH, "commandId", "title", "source", "content"},
+    ),
     "research.assess": (Command.WRITE_RESEARCH, {*_BRANCH, *_WRITE, "id", "assessment"}),
     "research.refreshAccess": (Command.WRITE_RESEARCH, {*_BRANCH, *_WRITE, "id", "accessed"}),
     "story.list": (Command.READ_STORY_DRAFT, {*_BRANCH, "after"}),
@@ -325,7 +362,11 @@ class WorkspaceCall:
             raise TypeError("Invalid request")
         self.op = request["op"]
         route = ROUTES.get(self.op)
-        optional = {"writerJobId", "workflowId", "blueprint"} if self.op == "story.manuscriptSave" else set()
+        optional = (
+            {"writerJobId", "workflowId", "blueprint"}
+            if self.op == "story.manuscriptSave"
+            else set()
+        )
         if self.op == "model.set":
             optional = {"remember", "tokenLimitField", "jsonMode", "reviewModel"}
         if self.op == "model.test":
@@ -335,10 +376,27 @@ class WorkspaceCall:
         if self.op == "proposal.create":
             optional = {"expected"}
         if self.op == "workflow.start":
-            optional = {"costCapMicros", "rateMicros", "quality", "skill", "styleSkill", "definition", "taskStyle",
-                        "priority", "retryRateLimit", "requireVerifiedEvidence", "contextBytes", "knowledgePack", "blueprint",
-                        "initialDeniedCapabilities", "autoPlan", "autonomy", "manuscriptRevision", "requireNoStyleFindings",
-                        "specialist"}
+            optional = {
+                "costCapMicros",
+                "rateMicros",
+                "quality",
+                "skill",
+                "styleSkill",
+                "definition",
+                "taskStyle",
+                "priority",
+                "retryRateLimit",
+                "requireVerifiedEvidence",
+                "contextBytes",
+                "knowledgePack",
+                "blueprint",
+                "initialDeniedCapabilities",
+                "autoPlan",
+                "autonomy",
+                "manuscriptRevision",
+                "requireNoStyleFindings",
+                "specialist",
+            }
         if self.op == "workflow.catalog":
             optional = {"after"}
         if self.op == "research.topicSearch":
@@ -374,7 +432,11 @@ class WorkspaceCall:
             return True
         if self.op in ("budget.global.save", "budget.project.save", "runtime.cacheSave"):
             return True
-        if self.grant.command in (Command.CHANGE_MODEL_SETTINGS, Command.TEST_MODEL, Command.WRITE_WORKFLOW_RESTRICTIONS):
+        if self.grant.command in (
+            Command.CHANGE_MODEL_SETTINGS,
+            Command.TEST_MODEL,
+            Command.WRITE_WORKFLOW_RESTRICTIONS,
+        ):
             return True
         return "commandId" in self.request or self.op in (
             "story.manuscriptSave",
@@ -415,12 +477,24 @@ class WorkspaceCall:
         project_id, branch_id = self.project, self.branch
         r = self.request
 
-        def budgeted_gateway(kind: str | None = None, *, review: bool = False,
-                             capability: str | None = None, agent_ref: tuple[UUID, int] | None = None) -> ModelGateway:
+        def budgeted_gateway(
+            kind: str | None = None,
+            *,
+            review: bool = False,
+            capability: str | None = None,
+            agent_ref: tuple[UUID, int] | None = None,
+        ) -> ModelGateway:
             return DirectBudgetGateway(
                 (review_gateway if review else None) or selected_gateway or _configured_gateway(),
-                db, principal.author_id, project_id, branch_id, kind=kind, capability=capability, agent_ref=agent_ref,
-                authorized=authorized, review=review,
+                db,
+                principal.author_id,
+                project_id,
+                branch_id,
+                kind=kind,
+                capability=capability,
+                agent_ref=agent_ref,
+                authorized=authorized,
+                review=review,
             )
 
         history = PreviewHistory(db, principal.author_id, project_id, branch_id)
@@ -450,11 +524,23 @@ class WorkspaceCall:
             allowed_kinds, _ = SPECIALISTS[role]
             if allowed_kinds is not None and record["kind"] not in allowed_kinds:
                 raise ValueError("Incompatible specialist and story object")
-            specialist_scope = (lease, self.project, self.branch, identifier, expected, f"agent:{role}{suffix}")
+            specialist_scope = (
+                lease,
+                self.project,
+                self.branch,
+                identifier,
+                expected,
+                f"agent:{role}{suffix}",
+            )
             if self.op == "agent.previewPoll":
                 return jobs.poll(specialist_scope, _id(r["jobId"]), retain=role == "impact")
             brief = r["brief"]
-            if not isinstance(brief, str) or not brief.strip() or len(brief) > 2048 or "\0" in brief:
+            if (
+                not isinstance(brief, str)
+                or not brief.strip()
+                or len(brief) > 2048
+                or "\0" in brief
+            ):
                 raise ValueError("Invalid specialist request")
             evaluate = r.get("evaluate", False)
             if type(evaluate) is not bool:
@@ -475,53 +561,95 @@ class WorkspaceCall:
             skill = None
             if "skill" in r:
                 selection = r["skill"]
-                if role == "memory" or not isinstance(selection, dict) or selection.keys() != {"id", "version"}:
+                if (
+                    role == "memory"
+                    or not isinstance(selection, dict)
+                    or selection.keys() != {"id", "version"}
+                ):
                     raise ValueError("Invalid specialist skill reference")
                 skill = SkillRegistry(db, principal, self.grant).bind_specialist(
-                    _id(selection["id"]), _integer(selection["version"], 1),
+                    _id(selection["id"]),
+                    _integer(selection["version"], 1),
                 )
             pack_ref = None
             if "knowledgePack" in r:
                 choice = r["knowledgePack"]
-                if role == "memory" or not isinstance(choice, dict) or choice.keys() != {"id", "version"}:
+                if (
+                    role == "memory"
+                    or not isinstance(choice, dict)
+                    or choice.keys() != {"id", "version"}
+                ):
                     raise ValueError("Invalid specialist knowledge pack reference")
                 pack_ref = (_id(choice["id"]), _integer(choice["version"], 1))
             selected_pack = None
             research: tuple[ResearchSource, ...] = ()
             if role != "memory":
-                params = {"author": str(principal.author_id), "project": str(self.project),
-                          "branch": str(self.branch)}
+                params = {
+                    "author": str(principal.author_id),
+                    "project": str(self.project),
+                    "branch": str(self.branch),
+                }
                 hint = f"{record['title']}\n{brief}\n{record['notes']}"
                 with db.session() as session, session.begin():
                     session.execute(text("BEGIN"))
-                    sources: Sequence[tuple[str, int, str, ResearchNote, Assessment, str | None, int | None]]
+                    sources: Sequence[
+                        tuple[str, int, str, ResearchNote, Assessment, str | None, int | None]
+                    ]
                     if pack_ref is None:
                         sources = verified_references(session, params, hint)
                     else:
-                        selected_pack, sources = specialist_sources(session, params, *pack_ref, hint)
+                        selected_pack, sources = specialist_sources(
+                            session, params, *pack_ref, hint
+                        )
                         if not sources:
                             raise ModelError("KNOWLEDGE_PACK_NO_VERIFIED_SOURCES")
                     research = tuple(
-                        ResearchSource(key, version, note.title, note.source, note.excerpt[:1200],
-                                       assessment.confidence, pack, pack_version)
+                        ResearchSource(
+                            key,
+                            version,
+                            note.title,
+                            note.source,
+                            note.excerpt[:1200],
+                            assessment.confidence,
+                            pack,
+                            pack_version,
+                        )
                         for key, version, _, note, assessment, pack, pack_version in sources
                     )
             kind = f"agent:{role}"
             gateway = budgeted_gateway(kind, capability=kind, agent_ref=ref)
-            reviewer = budgeted_gateway(kind, review=True, capability=kind, agent_ref=ref) if evaluate else gateway
+            reviewer = (
+                budgeted_gateway(kind, review=True, capability=kind, agent_ref=ref)
+                if evaluate
+                else gateway
+            )
+
             def review(result: object) -> dict:
                 assert isinstance(result, dict)
-                return evaluate_specialist(reviewer, role, record, brief, research, result, linked_story=linked_story)
+                return evaluate_specialist(
+                    reviewer, role, record, brief, research, result, linked_story=linked_story
+                )
 
-            return {"jobId": jobs.start(
-                specialist_scope, lambda: suggest(
-                    gateway, role, record, brief, definition=definition, research=research, skill=skill,
-                    selected_pack=selected_pack, linked_story=linked_story,
-                ),
-                kind=f"agent:{role}", definition=definition["name"] if definition else None,
-                follow_up=review if evaluate else None,
-                history=history,
-            )}
+            return {
+                "jobId": jobs.start(
+                    specialist_scope,
+                    lambda: suggest(
+                        gateway,
+                        role,
+                        record,
+                        brief,
+                        definition=definition,
+                        research=research,
+                        skill=skill,
+                        selected_pack=selected_pack,
+                        linked_story=linked_story,
+                    ),
+                    kind=f"agent:{role}",
+                    definition=definition["name"] if definition else None,
+                    follow_up=review if evaluate else None,
+                    history=history,
+                )
+            }
         if self.op in ("advisor.start", "advisor.poll"):
             principal.require(self.grant)
             with db.session() as session:
@@ -611,7 +739,9 @@ class WorkspaceCall:
             )
             if self.op == "story.continuityPoll":
                 return jobs.poll(scope, _id(r["jobId"]))
-            gateway = budgeted_gateway("continuity", review=True, capability=CAPABILITIES["continuity"].id)
+            gateway = budgeted_gateway(
+                "continuity", review=True, capability=CAPABILITIES["continuity"].id
+            )
             return {
                 "jobId": jobs.start(
                     scope,
@@ -653,8 +783,10 @@ class WorkspaceCall:
             gateway = budgeted_gateway("writer", capability=CAPABILITIES["write"].id)
             return {
                 "jobId": jobs.start(
-                    scope, lambda: draft_chapter(gateway, context, brief, task_style=task_style),
-                    kind="writer", history=history,
+                    scope,
+                    lambda: draft_chapter(gateway, context, brief, task_style=task_style),
+                    kind="writer",
+                    history=history,
                 )
             }
         identifier, expected = _id(r["blueprintId"]), _integer(r["expected"], 1)
@@ -685,7 +817,9 @@ class WorkspaceCall:
             story, ordinary = StoryStorage(database), OrdinaryStorage(database)
             write = self.op == "story.manuscriptSave"
             history = self.op == "story.manuscriptHistory"
-            revision = None if write or history or r["revision"] is None else _integer(r["revision"], 1)
+            revision = (
+                None if write or history or r["revision"] is None else _integer(r["revision"], 1)
+            )
             access = Command.STORE_ORDINARY_CONTENT if write else Command.READ_ORDINARY_CONTENT
             # The ordinary storage grant is delegated only within this validated chapter operation.
             actor = Principal(
@@ -693,12 +827,21 @@ class WorkspaceCall:
             )
 
             def validate(session: Session) -> None:
-                story.require_chapter(session, principal, target, identifier, version,
-                                      write=write, historical=history or revision is not None)
+                story.require_chapter(
+                    session,
+                    principal,
+                    target,
+                    identifier,
+                    version,
+                    write=write,
+                    historical=history or revision is not None,
+                )
 
             if history:
                 before = None if r["before"] is None else _integer(r["before"], 1)
-                return ordinary.draft_history(actor, self.project, self.branch, identifier, before, validate=validate)
+                return ordinary.draft_history(
+                    actor, self.project, self.branch, identifier, before, validate=validate
+                )
 
             if write:
                 content = r["content"]
@@ -732,8 +875,14 @@ class WorkspaceCall:
                     else:
                         assert receipt is not None
                         context = story.chapter_context(
-                            principal, target, identifier, version, WRITER_CONTEXT_BUDGET,
-                            for_generation=True, transaction=session, blueprint=blueprint,
+                            principal,
+                            target,
+                            identifier,
+                            version,
+                            WRITER_CONTEXT_BUDGET,
+                            for_generation=True,
+                            transaction=session,
+                            blueprint=blueprint,
                         )
                         scope: PreviewScope = (
                             lease,
@@ -758,7 +907,11 @@ class WorkspaceCall:
                             ],
                             "suggestionSha256": suggestion_digest,
                             "edited": sha256(data).hexdigest() != suggestion_digest,
-                            **({"taskStyle": preview["taskStyle"]} if preview.get("taskStyle") else {}),
+                            **(
+                                {"taskStyle": preview["taskStyle"]}
+                                if preview.get("taskStyle")
+                                else {}
+                            ),
                             **({"workflowId": str(workflow)} if workflow is not None else {}),
                         },
                         default=str,
@@ -811,19 +964,33 @@ class WorkspaceCall:
         r, target = self.request, self.grant
         if self.op.startswith("connector."):
             principal.require(target)
-            scope = {"author": str(principal.author_id), "project": str(self.project), "branch": str(self.branch)}
+            scope = {
+                "author": str(principal.author_id),
+                "project": str(self.project),
+                "branch": str(self.branch),
+            }
             if self.op == "connector.history":
                 return connector_calls.recent(database, scope)
             if self.op == "connector.call":
                 if r["confirmed"] is not True:
                     raise Forbidden()
-                return connector_calls.invoke(database, scope, str(_id(r["commandId"])), r["endpoint"],
-                                              r["name"], r["revision"], r["arguments"])
+                return connector_calls.invoke(
+                    database,
+                    scope,
+                    str(_id(r["commandId"])),
+                    r["endpoint"],
+                    r["name"],
+                    r["revision"],
+                    r["arguments"],
+                )
             with database.session() as db:
-                archived = db.scalar(text("""SELECT p.archived FROM projects p JOIN branches b ON b.project_id=p.id
-                    WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""), {
-                    **scope,
-                })
+                archived = db.scalar(
+                    text("""SELECT p.archived FROM projects p JOIN branches b ON b.project_id=p.id
+                    WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""),
+                    {
+                        **scope,
+                    },
+                )
             if archived is None:
                 raise NotFound()
             if archived:
@@ -850,7 +1017,11 @@ class WorkspaceCall:
             if self.op == "analysis.saveWorkflow":
                 return outcomes.save_workflow(_id(r["runId"]))
             return outcomes.save(
-                jobs, lease, _id(r["jobId"]), _id(r["id"]), _integer(r["version"], 1),
+                jobs,
+                lease,
+                _id(r["jobId"]),
+                _id(r["id"]),
+                _integer(r["version"], 1),
                 definition=_agent_reference(r),
             )
         if self.op.startswith("budget."):
@@ -866,8 +1037,12 @@ class WorkspaceCall:
             if self.op == "workflowPack.read":
                 return packs.read(_id(r["id"]), _integer(r["version"], 1))
             return packs.save(
-                _id(r["commandId"]), None if r["id"] is None else _id(r["id"]),
-                _integer(r["expected"], 0), r["name"], r["enabled"], r["graph"],
+                _id(r["commandId"]),
+                None if r["id"] is None else _id(r["id"]),
+                _integer(r["expected"], 0),
+                r["name"],
+                r["enabled"],
+                r["graph"],
             )
         if self.op.startswith("knowledge."):
             knowledge_packs = KnowledgePacks(database, principal, target)
@@ -884,24 +1059,34 @@ class WorkspaceCall:
                     raise ValueError("Invalid knowledge pack member")
                 members.append((_id(item["id"]), _integer(item["version"], 1)))
             return knowledge_packs.save(
-                _id(r["commandId"]), None if r["id"] is None else _id(r["id"]),
-                _integer(r["expected"], 0), r["name"], r["enabled"], members,
+                _id(r["commandId"]),
+                None if r["id"] is None else _id(r["id"]),
+                _integer(r["expected"], 0),
+                r["name"],
+                r["enabled"],
+                members,
             )
         if self.op.startswith(("skill.", "agent.definition")):
-            registry = (AgentRegistry if self.op.startswith("agent.") else SkillRegistry)(database, principal, target)
+            registry = (AgentRegistry if self.op.startswith("agent.") else SkillRegistry)(
+                database, principal, target
+            )
             if self.op in ("skill.list", "agent.definitionList"):
                 return registry.list(None if r["after"] is None else _id(r["after"]))
             if self.op in ("skill.read", "agent.definitionRead"):
                 return registry.read(_id(r["id"]), _integer(r["version"], 1))
             return registry.save(
-                _id(r["commandId"]), None if r["id"] is None else _id(r["id"]),
-                _integer(r["expected"], 0), r["name"], r["instruction"], r["enabled"],
+                _id(r["commandId"]),
+                None if r["id"] is None else _id(r["id"]),
+                _integer(r["expected"], 0),
+                r["name"],
+                r["instruction"],
+                r["enabled"],
                 role=r.get("role"),
             )
         if self.op == "style.sourceRead":
-            return StyleProfiles(database, principal, target, "chapter", _id(r["chapterId"])).read_source(
-                _id(r["id"]), _integer(r["version"], 1)
-            )
+            return StyleProfiles(
+                database, principal, target, "chapter", _id(r["chapterId"])
+            ).read_source(_id(r["id"]), _integer(r["version"], 1))
         if self.op in ("style.read", "style.save"):
             style = StyleProfiles(
                 database,
@@ -918,31 +1103,66 @@ class WorkspaceCall:
         if self.op == "runtime.performance":
             return performance(database, principal, target, _integer(r["days"], 1))
         if self.op == "runtime.modelCalls":
-            return model_calls(database, principal, target, None if r["before"] is None else _id(r["before"]),
-                               _id(r["previewId"]) if "previewId" in r else None)
+            return model_calls(
+                database,
+                principal,
+                target,
+                None if r["before"] is None else _id(r["before"]),
+                _id(r["previewId"]) if "previewId" in r else None,
+            )
         if self.op == "runtime.previewHistory":
-            return history_page(database, principal, target, None if r["before"] is None else _id(r["before"]),
-                                jobs.active_public(database.engine.url.render_as_string(hide_password=False)))
+            return history_page(
+                database,
+                principal,
+                target,
+                None if r["before"] is None else _id(r["before"]),
+                jobs.active_public(database.engine.url.render_as_string(hide_password=False)),
+            )
         if self.op in ("workflow.restrictionsRead", "workflow.restrictionsSave"):
             restrictions = WorkflowRestrictions(database, principal, target)
-            return restrictions.read() if self.op.endswith("Read") else restrictions.save(
-                r["level"], _integer(r["expected"], 0), r["denied"],
+            return (
+                restrictions.read()
+                if self.op.endswith("Read")
+                else restrictions.save(
+                    r["level"],
+                    _integer(r["expected"], 0),
+                    r["denied"],
+                )
             )
         if self.op in ("agent.policyRead", "agent.policySave"):
-            agent_change = (_integer(r["expected"], 0), r["blockGeneration"], r["blockReview"]) if self.op.endswith("Save") else None
-            return WorkflowRestrictions(database, principal, target).agent(str(_id(r["id"])), agent_change)
-        if self.op in ("workflow.definitionRestrictionsRead", "workflow.definitionRestrictionsSave"):
+            agent_change = (
+                (_integer(r["expected"], 0), r["blockGeneration"], r["blockReview"])
+                if self.op.endswith("Save")
+                else None
+            )
+            return WorkflowRestrictions(database, principal, target).agent(
+                str(_id(r["id"])), agent_change
+            )
+        if self.op in (
+            "workflow.definitionRestrictionsRead",
+            "workflow.definitionRestrictionsSave",
+        ):
             definition = r["definition"]
             if not isinstance(definition, str) or not 1 <= len(definition) <= 64:
                 raise ValueError("Invalid workflow definition")
-            def_change = (_integer(r["expected"], 0), r["denied"]) if self.op.endswith("Save") else None
-            return WorkflowRestrictions(database, principal, target).definition(definition, def_change)
+            def_change = (
+                (_integer(r["expected"], 0), r["denied"]) if self.op.endswith("Save") else None
+            )
+            return WorkflowRestrictions(database, principal, target).definition(
+                definition, def_change
+            )
         if self.op in ("workflow.scopedRestrictionsRead", "workflow.scopedRestrictionsSave"):
             run = str(_id(r["runId"]))
-            scoped_change = (r["level"], _integer(r["expected"], 0), r["denied"]) if self.op.endswith("Save") else None
+            scoped_change = (
+                (r["level"], _integer(r["expected"], 0), r["denied"])
+                if self.op.endswith("Save")
+                else None
+            )
             return WorkflowRestrictions(database, principal, target).scoped(run, scoped_change)
         if self.op == "runtime.contexts":
-            return contexts(database, principal, target, None if r["before"] is None else _id(r["before"]))
+            return contexts(
+                database, principal, target, None if r["before"] is None else _id(r["before"])
+            )
         if self.op in ("runtime.previewRuns", "runtime.cancelPreview", "runtime.capabilities"):
             assert self.project is not None and self.branch is not None
             principal.require(target)
@@ -961,15 +1181,34 @@ class WorkspaceCall:
             if self.op == "runtime.cancelPreview":
                 return jobs.cancel(lease, self.project, self.branch, _id(r["jobId"]))
             if self.op == "runtime.capabilities":
-                return [item.description() for item in CAPABILITIES.values()] + [
-                    {"id": tool, "step": tool, "agent": "Research Reviewer", "version": version,
-                     "permission": "analysis", "usesModel": False, "requiresAuthor": False, "restrictable": True}
-                    for tool, version in TOOLS.items()
-                ] + [
-                    {"id": kind, "step": kind, "agent": agent, "version": 1, "permission": "analysis",
-                     "usesModel": True, "requiresAuthor": False}
-                    for kind, agent in PUBLIC_PREVIEW_CAPABILITIES.items()
-                ]
+                return (
+                    [item.description() for item in CAPABILITIES.values()]
+                    + [
+                        {
+                            "id": tool,
+                            "step": tool,
+                            "agent": "Research Reviewer",
+                            "version": version,
+                            "permission": "analysis",
+                            "usesModel": False,
+                            "requiresAuthor": False,
+                            "restrictable": True,
+                        }
+                        for tool, version in TOOLS.items()
+                    ]
+                    + [
+                        {
+                            "id": kind,
+                            "step": kind,
+                            "agent": agent,
+                            "version": 1,
+                            "permission": "analysis",
+                            "usesModel": True,
+                            "requiresAuthor": False,
+                        }
+                        for kind, agent in PUBLIC_PREVIEW_CAPABILITIES.items()
+                    ]
+                )
             return jobs.list_recent(lease, self.project, self.branch)
         if self.op in ("story.manuscriptRead", "story.manuscriptSave", "story.manuscriptHistory"):
             return self._manuscript(principal, database, lease, jobs)
@@ -981,48 +1220,94 @@ class WorkspaceCall:
                 current_candidates = r.get("currentCandidates", False)
                 if type(current_candidates) is not bool:
                     raise ValueError("Invalid derivative mode")
-                return research.derivatives(principal, target, _id(r["id"]), _integer(r["version"], 1),
-                                            None if r["after"] is None else _id(r["after"]),
-                                            current_candidates=current_candidates)
+                return research.derivatives(
+                    principal,
+                    target,
+                    _id(r["id"]),
+                    _integer(r["version"], 1),
+                    None if r["after"] is None else _id(r["after"]),
+                    current_candidates=current_candidates,
+                )
             if self.op == "research.reviewQueue":
                 pack = r.get("knowledgePack")
-                if "knowledgePack" in r and (not isinstance(pack, dict) or pack.keys() != {"id", "version"}):
+                if "knowledgePack" in r and (
+                    not isinstance(pack, dict) or pack.keys() != {"id", "version"}
+                ):
                     raise ValueError("Invalid knowledge pack reference")
-                return research.review_queue(principal, target, r["category"],
-                                             None if r["after"] is None else _id(r["after"]),
-                                             pack=(_id(pack["id"]), _integer(pack["version"], 1)) if pack else None)
+                return research.review_queue(
+                    principal,
+                    target,
+                    r["category"],
+                    None if r["after"] is None else _id(r["after"]),
+                    pack=(_id(pack["id"]), _integer(pack["version"], 1)) if pack else None,
+                )
             if self.op == "research.split":
-                return research.split(principal, target, _id(r["commandId"]), _id(r["id"]),
-                                      _integer(r["expected"], 1), _integer(r["boundary"], 1), r["titles"])
+                return research.split(
+                    principal,
+                    target,
+                    _id(r["commandId"]),
+                    _id(r["id"]),
+                    _integer(r["expected"], 1),
+                    _integer(r["boundary"], 1),
+                    r["titles"],
+                )
             if self.op == "research.merge":
-                return research.merge(principal, target, _id(r["commandId"]), _id(r["id"]),
-                                      _integer(r["expected"], 1), _id(r["otherId"]),
-                                      _integer(r["otherVersion"], 1))
+                return research.merge(
+                    principal,
+                    target,
+                    _id(r["commandId"]),
+                    _id(r["id"]),
+                    _integer(r["expected"], 1),
+                    _id(r["otherId"]),
+                    _integer(r["otherVersion"], 1),
+                )
             if self.op == "research.review":
                 return research.review(principal, target, _id(r["id"]), _integer(r["version"], 1))
             if self.op == "research.retireDuplicate":
-                return research.retire_duplicate(principal, target, _id(r["commandId"]), _id(r["id"]),
-                    _integer(r["expected"], 1), _id(r["retainId"]), _integer(r["retainVersion"], 1))
+                return research.retire_duplicate(
+                    principal,
+                    target,
+                    _id(r["commandId"]),
+                    _id(r["id"]),
+                    _integer(r["expected"], 1),
+                    _id(r["retainId"]),
+                    _integer(r["retainVersion"], 1),
+                )
             if self.op == "research.importText":
-                return research.import_text(principal, target, _id(r["commandId"]), r["title"], r["source"], r["content"])
+                return research.import_text(
+                    principal, target, _id(r["commandId"]), r["title"], r["source"], r["content"]
+                )
             if self.op in ("research.search", "research.topicSearch"):
                 pack = r.get("knowledgePack")
-                if "knowledgePack" in r and (not isinstance(pack, dict) or pack.keys() != {"id", "version"}):
+                if "knowledgePack" in r and (
+                    not isinstance(pack, dict) or pack.keys() != {"id", "version"}
+                ):
                     raise ValueError("Invalid knowledge pack reference")
                 verified = r.get("verifiedOnly", False)
                 if type(verified) is not bool:
                     raise ValueError("Invalid verification filter")
                 return research.search(
-                    principal, target, r["query"], None if r["after"] is None else _id(r["after"]),
+                    principal,
+                    target,
+                    r["query"],
+                    None if r["after"] is None else _id(r["after"]),
                     include_coverage=self.op == "research.topicSearch",
-                    pack=(_id(pack["id"]), _integer(pack["version"], 1)) if pack is not None else None,
+                    pack=(_id(pack["id"]), _integer(pack["version"], 1))
+                    if pack is not None
+                    else None,
                     verified_only=verified,
                 )
             if self.op == "research.read":
                 return research.read(principal, target, _id(r["id"]), _integer(r["version"], 1))
             if self.op == "research.refreshAccess":
-                return research.refresh_access(principal, target, _id(r["commandId"]), _id(r["id"]),
-                                               _integer(r["expected"], 1), r["accessed"])
+                return research.refresh_access(
+                    principal,
+                    target,
+                    _id(r["commandId"]),
+                    _id(r["id"]),
+                    _integer(r["expected"], 1),
+                    r["accessed"],
+                )
             if self.op == "research.assess":
                 return research.assess(
                     principal,
@@ -1048,7 +1333,10 @@ class WorkspaceCall:
                 )
             if self.op == "story.search":
                 return story.search(
-                    principal, target, r["query"], None if r["after"] is None else _id(r["after"]),
+                    principal,
+                    target,
+                    r["query"],
+                    None if r["after"] is None else _id(r["after"]),
                     None if r["kind"] is None else StoryKind(r["kind"]),
                 )
             if self.op == "story.listKind":
@@ -1061,8 +1349,9 @@ class WorkspaceCall:
             if self.op == "story.head":
                 return story.head(principal, target, _id(r["id"]))
             if self.op == "story.connections":
-                return story.connections(principal, target, _id(r["id"]),
-                                         None if r["after"] is None else _id(r["after"]))
+                return story.connections(
+                    principal, target, _id(r["id"]), None if r["after"] is None else _id(r["after"])
+                )
             if self.op == "story.chapterContext":
                 return story.chapter_context(
                     principal,
@@ -1086,7 +1375,11 @@ class WorkspaceCall:
             if self.op == "blueprint.read":
                 return asdict(creative.read(principal, target, _id(r["blueprintId"])))
             if self.op == "blueprint.readRevision":
-                return asdict(creative.read(principal, target, _id(r["blueprintId"]), _integer(r["version"], 1)))
+                return asdict(
+                    creative.read(
+                        principal, target, _id(r["blueprintId"]), _integer(r["version"], 1)
+                    )
+                )
             return asdict(creative.write(principal, target, _id(r["commandId"]), r))
         if self.op in ("asset.import", "asset.read"):
             assert self.project is not None and self.branch is not None
@@ -1102,9 +1395,13 @@ class WorkspaceCall:
                 mime = _media_type(data)
                 asset = _id(r["commandId"])
                 name = r.get("name")
-                if "name" in r and (not isinstance(name, str) or not 1 <= len(name) <= 255
-                                     or not name.isprintable() or not name.strip()
-                                     or any(char in name for char in '/\\:')):
+                if "name" in r and (
+                    not isinstance(name, str)
+                    or not 1 <= len(name) <= 255
+                    or not name.isprintable()
+                    or not name.strip()
+                    or any(char in name for char in "/\\:")
+                ):
                     raise ValueError("Expected a local file name without a path")
                 revision = storage.append(
                     principal,
@@ -1115,7 +1412,9 @@ class WorkspaceCall:
                     data,
                     0,
                     allow_identical_create=True,
-                    provenance_for=(lambda _: dumps({"name": name}, ensure_ascii=False)) if name else None,
+                    provenance_for=(lambda _: dumps({"name": name}, ensure_ascii=False))
+                    if name
+                    else None,
                 )
                 return {"id": str(asset), "version": revision.version, "mime": mime}
             try:
@@ -1136,12 +1435,15 @@ class WorkspaceCall:
         if self.op == "proposal.list":
             return manager.read_proposals(principal, target)
         if self.op == "proposal.queue":
-            return manager.read_proposal_queue(principal, target, r["queue"],
-                                               None if r["before"] is None else _id(r["before"]))
+            return manager.read_proposal_queue(
+                principal, target, r["queue"], None if r["before"] is None else _id(r["before"])
+            )
         if self.op in ("memory.read", "canon.coreRead"):
             requested = None if r["version"] is None else _integer(r["version"], 1)
             entry = manager.read_protected_revision(
-                principal, target, "memory" if self.op == "memory.read" else "canon",
+                principal,
+                target,
+                "memory" if self.op == "memory.read" else "canon",
                 None if requested is None else requested + 1,
             )
             if entry is None:

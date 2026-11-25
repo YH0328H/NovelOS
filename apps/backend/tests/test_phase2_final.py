@@ -89,7 +89,10 @@ def test_batch_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     core = rpc("canon.coreRead", **scope, version=1)["data"]
     assert (core["version"], core["content"], core["proposalId"]) == (1, "c", first["proposalId"])
     assert rpc("canon.coreRead", **scope, version=2)["error"] == "NOT_FOUND"
-    assert rpc("canon.coreRead", **(scope | {"branchId": str(uuid4())}), version=None)["error"] == "NOT_FOUND"
+    assert (
+        rpc("canon.coreRead", **(scope | {"branchId": str(uuid4())}), version=None)["error"]
+        == "NOT_FOUND"
+    )
     memory = rpc("memory.read", **scope, version=None)["data"]
     assert (memory["version"], memory["content"], memory["proposalId"]) == (
         1,
@@ -160,6 +163,7 @@ def test_offline_selection_and_real_backend_force_stop(tmp_path: Path) -> None:
                 == "Selected"
             )
         finally:
+            assert child.stdin is not None
             child.stdin.close()
             child.wait(timeout=10)
     with pytest.raises(RecoveryError, match="changed"):

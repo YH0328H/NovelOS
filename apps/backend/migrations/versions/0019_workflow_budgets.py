@@ -18,6 +18,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_context().as_sql or op.get_bind().scalar(text("SELECT EXISTS(SELECT 1 FROM workflow_budgets)")):
+    if op.get_context().as_sql or op.get_bind().scalar(
+        text("SELECT EXISTS(SELECT 1 FROM workflow_budgets)")
+    ):
         raise RuntimeError("Restore a backup instead of discarding user budget settings.")
     op.drop_table("workflow_budgets")

@@ -41,9 +41,20 @@ class _Run:
 
 
 def _metrics(trace: object) -> dict[str, object] | None:
-    return {key: trace.get(key) for key in (
-        "provider", "model", "input_tokens", "output_tokens", "elapsed_ms",
-    )} if isinstance(trace, dict) else None
+    return (
+        {
+            key: trace.get(key)
+            for key in (
+                "provider",
+                "model",
+                "input_tokens",
+                "output_tokens",
+                "elapsed_ms",
+            )
+        }
+        if isinstance(trace, dict)
+        else None
+    )
 
 
 class PreviewJobs:
@@ -59,7 +70,11 @@ class PreviewJobs:
         return self._running is not None and not self._running.done()
 
     def start(
-        self, scope: PreviewScope, generate: Callable[[], object], *, kind: str = "preview",
+        self,
+        scope: PreviewScope,
+        generate: Callable[[], object],
+        *,
+        kind: str = "preview",
         definition: str | None = None,
         follow_up: Callable[[object], object] | None = None,
         history: PreviewHistory | None = None,
@@ -79,9 +94,17 @@ class PreviewJobs:
         def worker() -> None:
             error = None
             result = None
-            marker = active_preview.set(None if history is None else (
-                history.url, history.author, history.project, history.branch, str(identifier),
-            ))
+            marker = active_preview.set(
+                None
+                if history is None
+                else (
+                    history.url,
+                    history.author,
+                    history.project,
+                    history.branch,
+                    str(identifier),
+                )
+            )
             try:
                 result = generate()
                 if follow_up is not None:
@@ -101,7 +124,13 @@ class PreviewJobs:
                     evaluation = result.get("evaluation")
                     if isinstance(evaluation, dict):
                         run.review_metrics = _metrics(evaluation.get("trace"))
-                run.status = "cancelled" if run.status == "cancelling" else "failed" if error else "succeeded"
+                run.status = (
+                    "cancelled"
+                    if run.status == "cancelling"
+                    else "failed"
+                    if error
+                    else "succeeded"
+                )
                 if history is not None:
                     try:
                         history.finish(identifier, run.status)

@@ -14,9 +14,18 @@ def _local_name(name: object) -> bool:
     return isinstance(name, str) and bool(_MODEL.fullmatch(name)) and "cloud" not in name.casefold()
 
 
-def _request(method: str, path: str, *, port: int, timeout: float,
-             request: GenerationRequest | None = None, body: bytes | None = None) -> object:
-    conn = HTTPConnection("127.0.0.1", port, timeout=request.connection_timeout(timeout) if request else timeout)
+def _request(
+    method: str,
+    path: str,
+    *,
+    port: int,
+    timeout: float,
+    request: GenerationRequest | None = None,
+    body: bytes | None = None,
+) -> object:
+    conn = HTTPConnection(
+        "127.0.0.1", port, timeout=request.connection_timeout(timeout) if request else timeout
+    )
     try:
         conn.request(method, path, body, {"Content-Type": "application/json"})
         with conn.getresponse() as response:
@@ -34,16 +43,25 @@ def _request(method: str, path: str, *, port: int, timeout: float,
         conn.close()
 
 
-def installed_models(*, port: int = 11434, timeout: float = 2,
-                     request: GenerationRequest | None = None) -> list[str]:
+def installed_models(
+    *, port: int = 11434, timeout: float = 2, request: GenerationRequest | None = None
+) -> list[str]:
     tags = _request("GET", "/api/tags", port=port, timeout=timeout, request=request)
     models = tags.get("models") if isinstance(tags, dict) else None
     if not isinstance(models, list):
         raise ModelError("Invalid local model catalog")
-    return sorted({item["name"] for item in models if isinstance(item, dict)
-                   and _local_name(item.get("name")) and not item.get("remote_model")
-                   and not item.get("remote_host") and type(item.get("size")) is int
-                   and item["size"] > 0})
+    return sorted(
+        {
+            item["name"]
+            for item in models
+            if isinstance(item, dict)
+            and _local_name(item.get("name"))
+            and not item.get("remote_model")
+            and not item.get("remote_host")
+            and type(item.get("size")) is int
+            and item["size"] > 0
+        }
+    )
 
 
 class OllamaProvider:
@@ -60,7 +78,9 @@ class OllamaProvider:
         self._timeout = timeout
 
     def generate(self, request: GenerationRequest) -> ProviderOutput:
-        if self.model not in installed_models(port=self._port, timeout=self._timeout, request=request):
+        if self.model not in installed_models(
+            port=self._port, timeout=self._timeout, request=request
+        ):
             raise ModelError("MODEL_LOCAL_NOT_INSTALLED")
         payload = {
             "model": self.model,
@@ -72,8 +92,14 @@ class OllamaProvider:
             "format": request.schema,
             "options": {"num_predict": request.max_output_tokens},
         }
-        data = _request("POST", "/api/chat", port=self._port, timeout=self._timeout,
-                        request=request, body=json.dumps(payload).encode())
+        data = _request(
+            "POST",
+            "/api/chat",
+            port=self._port,
+            timeout=self._timeout,
+            request=request,
+            body=json.dumps(payload).encode(),
+        )
         if isinstance(data, dict) and data.get("done_reason") == "length":
             raise ModelError("MODEL_OUTPUT_TRUNCATED")
         if (

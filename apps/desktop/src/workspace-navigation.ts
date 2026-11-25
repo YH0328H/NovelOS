@@ -141,7 +141,8 @@ export function approvalTarget(hash: string) {
 
 export function workflowTarget(hash: string) {
   const [path, query] = hash.split('?');
-  if (!query || (path !== '#/command' && path !== '#/writing' && path !== '#/agents')) return undefined;
+  if (!query || (path !== '#/command' && path !== '#/writing' && path !== '#/agents'))
+    return undefined;
   const id = new URLSearchParams(query).get('workflow');
   return id && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ? id : undefined;
 }

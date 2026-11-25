@@ -103,7 +103,10 @@ class Profile:
             db.execute("""CREATE TABLE IF NOT EXISTS local_model_preference (
                 slot INTEGER PRIMARY KEY CHECK(slot=1), version INTEGER NOT NULL CHECK(version>0),
                 model TEXT, review_model TEXT)""")
-            if not any(column[1] == "review_model" for column in db.execute("PRAGMA table_info(local_model_preference)")):
+            if not any(
+                column[1] == "review_model"
+                for column in db.execute("PRAGMA table_info(local_model_preference)")
+            ):
                 db.execute("ALTER TABLE local_model_preference ADD COLUMN review_model TEXT")
             row = db.execute("SELECT author FROM profile WHERE slot=1").fetchone()
             self.author = UUID(row[0])
@@ -129,7 +132,9 @@ class Profile:
 
     @staticmethod
     def _cache_preference(db: sqlite3.Connection) -> tuple[int, int]:
-        row = db.execute("SELECT version,capacity FROM context_cache_preferences WHERE slot=1").fetchone()
+        row = db.execute(
+            "SELECT version,capacity FROM context_cache_preferences WHERE slot=1"
+        ).fetchone()
         return row if row else (0, default_cache_capacity())
 
     def cache_preference(self) -> tuple[int, int]:
@@ -146,21 +151,26 @@ class Profile:
                 return version, current
             if version != expected:
                 raise Conflict()
-            db.execute("INSERT OR REPLACE INTO context_cache_preferences VALUES (1,?,?)",
-                       (version + 1, capacity))
+            db.execute(
+                "INSERT OR REPLACE INTO context_cache_preferences VALUES (1,?,?)",
+                (version + 1, capacity),
+            )
             return version + 1, capacity
 
     @staticmethod
     def _local_model(db: sqlite3.Connection) -> tuple[int, str | None, str | None]:
-        row = db.execute("SELECT version,model,review_model FROM local_model_preference WHERE slot=1").fetchone()
+        row = db.execute(
+            "SELECT version,model,review_model FROM local_model_preference WHERE slot=1"
+        ).fetchone()
         return row if row else (0, None, None)
 
     def local_model(self) -> tuple[int, str | None, str | None]:
         with self._open() as db:
             return self._local_model(db)
 
-    def select_local_model(self, expected: int, model: str | None,
-                           review_model: str | None) -> tuple[int, str | None, str | None]:
+    def select_local_model(
+        self, expected: int, model: str | None, review_model: str | None
+    ) -> tuple[int, str | None, str | None]:
         with self._open() as db:
             db.execute("BEGIN IMMEDIATE")
             version, current, current_reviewer = self._local_model(db)
@@ -168,13 +178,23 @@ class Profile:
                 return version, current, current_reviewer
             if version != expected:
                 raise Conflict()
-            db.execute("INSERT OR REPLACE INTO local_model_preference (slot,version,model,review_model) VALUES (1,?,?,?)",
-                       (version + 1, model, review_model))
+            db.execute(
+                "INSERT OR REPLACE INTO local_model_preference (slot,version,model,review_model) VALUES (1,?,?,?)",
+                (version + 1, model, review_model),
+            )
             return version + 1, model, review_model
 
     def remember_model(self, settings: RemoteProvider, key: str) -> None:
-        payload = json.dumps([settings.base_url, key, settings.model,
-                              settings.token_limit_field, settings.json_mode, settings.review_model]).encode("ascii")
+        payload = json.dumps(
+            [
+                settings.base_url,
+                key,
+                settings.model,
+                settings.token_limit_field,
+                settings.json_mode,
+                settings.review_model,
+            ]
+        ).encode("ascii")
         ciphertext = protect(payload, self._credential_scope())
         with self._open() as db:
             db.execute("INSERT OR REPLACE INTO remote_credential VALUES(1,?)", (ciphertext,))
@@ -189,9 +209,18 @@ class Profile:
             if not isinstance(payload, list) or len(payload) not in (3, 5, 6):
                 raise ValueError("Invalid saved model")
             base_url, key, model = payload[:3]
-            field, json_mode = payload[3:5] if len(payload) >= 5 else ("max_completion_tokens", True)
-            return RemoteProvider(base_url, key, model, allow_work, token_limit_field=field, json_mode=json_mode,
-                                  review_model=payload[5] if len(payload) == 6 else None)
+            field, json_mode = (
+                payload[3:5] if len(payload) >= 5 else ("max_completion_tokens", True)
+            )
+            return RemoteProvider(
+                base_url,
+                key,
+                model,
+                allow_work,
+                token_limit_field=field,
+                json_mode=json_mode,
+                review_model=payload[5] if len(payload) == 6 else None,
+            )
         except (OSError, ValueError, TypeError, RecursionError) as exc:
             raise Unavailable() from exc
 
@@ -325,9 +354,16 @@ class DesktopSessions:
         def authorized() -> bool:
             current = self._leases.get(window)
             return bool(
-                current and current.id == lease and current.can_write and current.expires > self._clock()
+                current
+                and current.id == lease
+                and current.can_write
+                and current.expires > self._clock()
                 and self._remote.get(lease) is settings
-                and (settings.allow_work if settings is not None else self._local_model[0] == local_version)
+                and (
+                    settings.allow_work
+                    if settings is not None
+                    else self._local_model[0] == local_version
+                )
             )
 
         return authorized
@@ -354,10 +390,16 @@ class DesktopSessions:
                         raise ModelError("MODEL_LOCAL_UNREACHABLE") from exc
                     if any(name not in available for name in selected):
                         raise ModelError("MODEL_LOCAL_NOT_INSTALLED")
-                self._local_model = self.profile.select_local_model(_integer(r["expected"], 0), model, reviewer)
+                self._local_model = self.profile.select_local_model(
+                    _integer(r["expected"], 0), model, reviewer
+                )
             version, model, reviewer = self._local_model
-            return {"version": version, "model": model, "reviewModel": reviewer,
-                    "startupModel": getenv("NOVELOS_LOCAL_OLLAMA_MODEL") or None}
+            return {
+                "version": version,
+                "model": model,
+                "reviewModel": reviewer,
+                "startupModel": getenv("NOVELOS_LOCAL_OLLAMA_MODEL") or None,
+            }
         if call.op == "model.get":
             return settings.settings() if settings is not None else None
         if call.op == "model.clear":
@@ -387,9 +429,15 @@ class DesktopSessions:
             remember = r.get("remember", False)
             if type(remember) is not bool:
                 raise ValueError("Invalid credential preference")
-            remote_selected = RemoteProvider(r["baseUrl"], r["key"], r["model"], r["allowWork"],
-                                             token_limit_field=r.get("tokenLimitField", "max_completion_tokens"),
-                                             json_mode=r.get("jsonMode", True), review_model=r.get("reviewModel"))
+            remote_selected = RemoteProvider(
+                r["baseUrl"],
+                r["key"],
+                r["model"],
+                r["allowWork"],
+                token_limit_field=r.get("tokenLimitField", "max_completion_tokens"),
+                json_mode=r.get("jsonMode", True),
+                review_model=r.get("reviewModel"),
+            )
             if remember:
                 self.profile.remember_model(remote_selected, r["key"])
                 self._saved_remote_leases.add(lease)
@@ -451,13 +499,25 @@ class DesktopSessions:
             if context_bytes > WRITER_CONTEXT_BUDGET:
                 raise ValueError("Invalid workflow context capacity")
             selection = r.get("knowledgePack")
-            if "knowledgePack" in r and (not isinstance(selection, dict) or selection.keys() != {"id", "version"}):
+            if "knowledgePack" in r and (
+                not isinstance(selection, dict) or selection.keys() != {"id", "version"}
+            ):
                 raise ValueError("Invalid workflow knowledge pack reference")
-            pack = (_id(selection["id"]), _integer(selection["version"], 1)) if selection is not None else None
+            pack = (
+                (_id(selection["id"]), _integer(selection["version"], 1))
+                if selection is not None
+                else None
+            )
             plan_ref = r.get("blueprint")
-            if "blueprint" in r and (not isinstance(plan_ref, dict) or plan_ref.keys() != {"id", "version"}):
+            if "blueprint" in r and (
+                not isinstance(plan_ref, dict) or plan_ref.keys() != {"id", "version"}
+            ):
                 raise ValueError("Invalid blueprint reference")
-            blueprint = (_id(plan_ref["id"]), _integer(plan_ref["version"], 1)) if plan_ref is not None else None
+            blueprint = (
+                (_id(plan_ref["id"]), _integer(plan_ref["version"], 1))
+                if plan_ref is not None
+                else None
+            )
             request: dict[str, Any] = {"brief": brief, "tokens": tokens, "seconds": seconds}
             if "initialDeniedCapabilities" in r:
                 request["initialDeniedCapabilities"] = r["initialDeniedCapabilities"]
@@ -509,15 +569,33 @@ class DesktopSessions:
                     raise ValueError("Specialist input requires a specialist workflow")
                 specialist_review = any(step.id == "specialist_assess" for step in steps)
                 specialist = r.get("specialist")
-                if (not isinstance(specialist, dict) or "role" not in specialist
-                        or specialist.keys() - {"role", "agent", "localStoryContext"}
-                        or not isinstance(specialist["role"], str) or specialist["role"] not in SPECIALISTS
-                        or type(specialist.get("localStoryContext", False)) is not bool
-                        or request.get("autonomy") != "L1"
-                        or r.keys() & {"manuscriptRevision", "contextBytes", "blueprint", "taskStyle", "styleSkill", "quality",
-                                       "requireVerifiedEvidence", "requireNoStyleFindings"}
-                        or (specialist["role"] == "memory" and (
-                            r.keys() & {"skill", "knowledgePack"} or specialist.get("localStoryContext")))):
+                if (
+                    not isinstance(specialist, dict)
+                    or "role" not in specialist
+                    or specialist.keys() - {"role", "agent", "localStoryContext"}
+                    or not isinstance(specialist["role"], str)
+                    or specialist["role"] not in SPECIALISTS
+                    or type(specialist.get("localStoryContext", False)) is not bool
+                    or request.get("autonomy") != "L1"
+                    or r.keys()
+                    & {
+                        "manuscriptRevision",
+                        "contextBytes",
+                        "blueprint",
+                        "taskStyle",
+                        "styleSkill",
+                        "quality",
+                        "requireVerifiedEvidence",
+                        "requireNoStyleFindings",
+                    }
+                    or (
+                        specialist["role"] == "memory"
+                        and (
+                            r.keys() & {"skill", "knowledgePack"}
+                            or specialist.get("localStoryContext")
+                        )
+                    )
+                ):
                     raise ValueError("Invalid specialist workflow request")
                 request["specialist"] = {"role": specialist["role"]}
                 if specialist.get("localStoryContext"):
@@ -526,11 +604,16 @@ class DesktopSessions:
                     ref = specialist["agent"]
                     if not isinstance(ref, dict) or ref.keys() != {"id", "version"}:
                         raise ValueError("Invalid specialist Agent reference")
-                    request["specialist"]["agent"] = {"id": str(_id(ref["id"])), "version": _integer(ref["version"], 1)}
+                    request["specialist"]["agent"] = {
+                        "id": str(_id(ref["id"])),
+                        "version": _integer(ref["version"], 1),
+                    }
             elif request.get("autonomy") == "L1":
                 definition = r.get("definition", ANALYSIS_DEFINITION)
                 if {"requireVerifiedEvidence", "requireNoStyleFindings"} & r.keys():
-                    raise ValueError("Analysis-only task cannot request draft generation or draft acceptance gates")
+                    raise ValueError(
+                        "Analysis-only task cannot request draft generation or draft acceptance gates"
+                    )
                 revision = _integer(r.get("manuscriptRevision"), 1)
                 saved_manuscript(db, actor, call.grant, chapter, revision)
                 request["manuscriptRevision"] = revision
@@ -539,8 +622,10 @@ class DesktopSessions:
             if retry_rate_limit:
                 request["retryRateLimit"] = True
             if auto_plan:
-                selected = plan_chapter_request(style=style_required or bool(task_style) or r.get("styleSkill") is not None,
-                                                evidence=evidence_required or pack is not None)
+                selected = plan_chapter_request(
+                    style=style_required or bool(task_style) or r.get("styleSkill") is not None,
+                    evidence=evidence_required or pack is not None,
+                )
                 if "definition" in r and definition != selected:
                     raise ValueError("Expected workflow does not match the selected plan")
                 definition = selected
@@ -567,8 +652,17 @@ class DesktopSessions:
             if "specialist" in request:
                 specialist_snapshot(db, actor, call.grant, chapter, version, request)
             else:
-                chapter_snapshot(db, actor, call.grant, chapter, version, byte_budget=context_bytes,
-                                 knowledge_pack=pack, blueprint=blueprint, for_review=request.get("autonomy") == "L1")
+                chapter_snapshot(
+                    db,
+                    actor,
+                    call.grant,
+                    chapter,
+                    version,
+                    byte_budget=context_bytes,
+                    knowledge_pack=pack,
+                    blueprint=blueprint,
+                    for_review=request.get("autonomy") == "L1",
+                )
             state = store.create(run, str(chapter), version, request, definition)
         elif op == "workflow.control":
             run, action = str(_id(r["runId"])), r["action"]
@@ -577,9 +671,16 @@ class DesktopSessions:
             amended = None
             if "budget" in r:
                 budget = r["budget"]
-                if action != "retry" or not isinstance(budget, dict) or budget.keys() != {"tokens", "seconds"}:
+                if (
+                    action != "retry"
+                    or not isinstance(budget, dict)
+                    or budget.keys() != {"tokens", "seconds"}
+                ):
                     raise ValueError("Invalid workflow budget amendment")
-                amended = {"tokens": _integer(budget["tokens"], 8192), "seconds": _integer(budget["seconds"], 5)}
+                amended = {
+                    "tokens": _integer(budget["tokens"], 8192),
+                    "seconds": _integer(budget["seconds"], 5),
+                }
                 if amended["tokens"] > 262144 or amended["seconds"] > 600:
                     raise ValueError("Workflow budget amendment exceeds allowed limits")
             state = store.control(run, command, action, self.workflows.owner, budget=amended)
@@ -614,8 +715,10 @@ class DesktopSessions:
                 else "MODEL_UNAVAILABLE",
             }
         if request.get("specialist", {}).get("localStoryContext") and (
-            not gateway.uses_provider(OllamaProvider) or (
-                specialist_review and reviewer is not None
+            not gateway.uses_provider(OllamaProvider)
+            or (
+                specialist_review
+                and reviewer is not None
                 and not reviewer.uses_provider(OllamaProvider)
             )
         ):
@@ -632,13 +735,23 @@ class DesktopSessions:
                 raise Forbidden()
             worker_db = Database(url)
             try:
+
                 def context():
                     if "specialist" in request:
-                        return specialist_snapshot(worker_db, actor, call.grant, chapter, version, request)
-                    return chapter_snapshot(worker_db, actor, call.grant, chapter, version,
-                                            byte_budget=request.get("contextBytes", WRITER_CONTEXT_BUDGET),
-                                            knowledge_pack=knowledge_pack, blueprint=blueprint,
-                                            for_review=request.get("autonomy") == "L1")
+                        return specialist_snapshot(
+                            worker_db, actor, call.grant, chapter, version, request
+                        )
+                    return chapter_snapshot(
+                        worker_db,
+                        actor,
+                        call.grant,
+                        chapter,
+                        version,
+                        byte_budget=request.get("contextBytes", WRITER_CONTEXT_BUDGET),
+                        knowledge_pack=knowledge_pack,
+                        blueprint=blueprint,
+                        for_review=request.get("autonomy") == "L1",
+                    )
 
                 self.workflows.start(
                     WorkflowStore(worker_db, actor, call.grant),
@@ -648,9 +761,15 @@ class DesktopSessions:
                     authorized,
                     definition,
                     review_context=lambda: chapter_snapshot(
-                        worker_db, actor, call.grant, chapter, version, for_review=True,
+                        worker_db,
+                        actor,
+                        call.grant,
+                        chapter,
+                        version,
+                        for_review=True,
                         byte_budget=request.get("contextBytes", WRITER_CONTEXT_BUDGET),
-                        knowledge_pack=knowledge_pack, blueprint=blueprint,
+                        knowledge_pack=knowledge_pack,
+                        blueprint=blueprint,
                     ),
                     reviewer=reviewer,
                 )
@@ -659,7 +778,10 @@ class DesktopSessions:
                 raise
 
         started = self.workflows.schedule(
-            (url, run), launch, authorized, lambda: self.previews.busy,
+            (url, run),
+            launch,
+            authorized,
+            lambda: self.previews.busy,
             priority=priority,
         )
         return {"id": run, "state": "Running" if started else "Queued"}
@@ -713,7 +835,8 @@ def _request(
                 principal.require(call.grant)
                 if call.op == "runtime.cacheSave":
                     version, capacity = sessions.profile.save_cache_preference(
-                        _integer(call.request["expected"], 0), _integer(call.request["capacity"], 0),
+                        _integer(call.request["expected"], 0),
+                        _integer(call.request["capacity"], 0),
                     )
                     context_cache.configure(capacity)
                 else:
@@ -738,8 +861,14 @@ def _request(
             try:
                 if call.op == "runtime.overview":
                     return {"ok": True, "data": overview(db, principal, sessions.workflows.owner)}
-                if call.op in ("workflow.list", "workflow.analysisList", "workflow.catalog", "workflow.read",
-                               "workflow.start", "workflow.control"):
+                if call.op in (
+                    "workflow.list",
+                    "workflow.analysisList",
+                    "workflow.catalog",
+                    "workflow.read",
+                    "workflow.start",
+                    "workflow.control",
+                ):
                     return {
                         "ok": True,
                         "data": sessions.workflow(window, lease, call, principal, db),
@@ -747,7 +876,9 @@ def _request(
                 if call.is_preview:
                     with sessions.workflows.model_slot:
                         start = call.op.endswith("Start") or call.op == "advisor.start"
-                        if start and (sessions.workflows.owner is not None or sessions.workflows.has_pending):
+                        if start and (
+                            sessions.workflows.owner is not None or sessions.workflows.has_pending
+                        ):
                             raise ModelBusy()
                         return {
                             "ok": True,
@@ -759,9 +890,12 @@ def _request(
                                 sessions.selected_gateway(lease) if start else None,
                                 authorized=sessions.model_authorization(window, lease),
                                 review_gateway=sessions.selected_gateway(lease, review=True)
-                                if call.op == "story.continuityStart" or (
-                                    call.op == "agent.previewStart" and call.request.get("evaluate") is True
-                                ) else None,
+                                if call.op == "story.continuityStart"
+                                or (
+                                    call.op == "agent.previewStart"
+                                    and call.request.get("evaluate") is True
+                                )
+                                else None,
                             ),
                         }
                 manager = ProjectStateManager(SQLiteProjectStorage(db))

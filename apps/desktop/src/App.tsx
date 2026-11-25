@@ -3,7 +3,13 @@ import type { paths } from '../../../packages/shared-types/api';
 import { approvedBrandLogo } from './brand-asset';
 import brandManifest from './brand-assets.json';
 import { CommandPalette } from './CommandPalette';
-import { BrandLedgerMark, CompassIcon, DomainIcon, SearchIcon, SidebarToggleIcon } from './NarrativeIcons';
+import {
+  BrandLedgerMark,
+  CompassIcon,
+  DomainIcon,
+  SearchIcon,
+  SidebarToggleIcon,
+} from './NarrativeIcons';
 import { Workspace } from './Workspace';
 import {
   approvalTarget,

@@ -25,6 +25,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_context().as_sql or op.get_bind().scalar(text("SELECT EXISTS(SELECT 1 FROM workflow_restrictions)")):
+    if op.get_context().as_sql or op.get_bind().scalar(
+        text("SELECT EXISTS(SELECT 1 FROM workflow_restrictions)")
+    ):
         raise RuntimeError("Restore a backup instead of discarding workflow restrictions.")
     op.drop_table("workflow_restrictions")

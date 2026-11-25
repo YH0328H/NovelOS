@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -57,8 +58,19 @@ def local_model() -> Iterator[tuple[int, list[object]]]:
                 content = '{"summary":"Effects","analysis":"Supply changes.","source_quote":"Harbor","caveats":[]}'
             elif "items" in fields:
                 rubric = json.loads(body["messages"][1]["content"])["rubric"]
-                content = json.dumps({"items": [{"dimension": key, "judgment": "supported",
-                    "rationale": "Grounded in the candidate", "quote": "Supply changes."} for key in rubric]})
+                content = json.dumps(
+                    {
+                        "items": [
+                            {
+                                "dimension": key,
+                                "judgment": "supported",
+                                "rationale": "Grounded in the candidate",
+                                "quote": "Supply changes.",
+                            }
+                            for key in rubric
+                        ]
+                    }
+                )
             elif "findings" in fields:
                 content = '{"findings":[]}'
             else:
@@ -117,51 +129,95 @@ def test_local_protocol_token_trace_and_no_cloud_send(
         ModelGateway(OllamaProvider("proxy:latest", port=port)).generate(request)
     assert len(requests) == 3 and requests[-1] == "/api/tags"
     with pytest.raises(ModelError, match="WORKFLOW_BUDGET"):
-        ModelGateway(OllamaProvider("local:latest", port=port)).generate(replace(request, deadline=0))
+        ModelGateway(OllamaProvider("local:latest", port=port)).generate(
+            replace(request, deadline=0)
+        )
     assert len(requests) == 3
 
 
 def test_existing_local_model_preference_is_preserved(tmp_path: Path) -> None:
     with sqlite3.connect(tmp_path / "desktop-identity.sqlite3") as db:
-        db.execute("CREATE TABLE local_model_preference (slot INTEGER PRIMARY KEY, version INTEGER, model TEXT)")
+        db.execute(
+            "CREATE TABLE local_model_preference (slot INTEGER PRIMARY KEY, version INTEGER, model TEXT)"
+        )
         db.execute("INSERT INTO local_model_preference VALUES (1, 3, 'local:latest')")
     assert Profile(tmp_path.resolve()).local_model() == (3, "local:latest", None)
 
 
 def test_desktop_selects_installed_local_models_for_writer_and_reviewer(
-    tmp_path: Path, local_model, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    local_model,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     port, requests = local_model
     monkeypatch.delenv("NOVELOS_LOCAL_OLLAMA_MODEL", raising=False)
     monkeypatch.setattr(desktop_identity, "installed_models", lambda: installed_models(port=port))
-    monkeypatch.setattr(desktop_identity, "OllamaProvider", lambda model: OllamaProvider(model, port=port))
+    monkeypatch.setattr(
+        desktop_identity, "OllamaProvider", lambda model: OllamaProvider(model, port=port)
+    )
     profile = Profile(tmp_path.resolve())
     sessions = DesktopSessions(profile)
     author, _ = sessions.issue("author", None)
     viewer, _ = sessions.issue("viewer", None, can_write=False)
 
     def rpc(op, readonly=False, **fields):
-        return _request(sessions, {"op": "workspace", "window": "viewer" if readonly else "author",
-            "credential": viewer if readonly else author, "request": {"op": op, **fields}})
+        return _request(
+            sessions,
+            {
+                "op": "workspace",
+                "window": "viewer" if readonly else "author",
+                "credential": viewer if readonly else author,
+                "request": {"op": op, **fields},
+            },
+        )
 
     try:
         assert rpc("model.localGet")["data"] == {
-            "version": 0, "model": None, "reviewModel": None, "startupModel": None,
+            "version": 0,
+            "model": None,
+            "reviewModel": None,
+            "startupModel": None,
         }
-        assert rpc("model.localDiscover", True)["data"] == {"models": ["local:latest", "review:latest"]}
-        assert rpc("model.localSave", True, expected=0, model="local:latest",
-                   reviewModel="review:latest")["error"] == "FORBIDDEN"
-        assert rpc("model.localSave", expected=0, model="proxy:latest")["error"] == "MODEL_LOCAL_NOT_INSTALLED"
-        assert rpc("model.localSave", expected=0, model="local:latest",
-                   reviewModel="proxy:latest")["error"] == "MODEL_LOCAL_NOT_INSTALLED"
-        assert rpc("model.localSave", expected=0, model="local:latest",
-                   reviewModel="review:latest")["data"]["version"] == 1
+        assert rpc("model.localDiscover", True)["data"] == {
+            "models": ["local:latest", "review:latest"]
+        }
+        assert (
+            rpc(
+                "model.localSave",
+                True,
+                expected=0,
+                model="local:latest",
+                reviewModel="review:latest",
+            )["error"]
+            == "FORBIDDEN"
+        )
+        assert (
+            rpc("model.localSave", expected=0, model="proxy:latest")["error"]
+            == "MODEL_LOCAL_NOT_INSTALLED"
+        )
+        assert (
+            rpc("model.localSave", expected=0, model="local:latest", reviewModel="proxy:latest")[
+                "error"
+            ]
+            == "MODEL_LOCAL_NOT_INSTALLED"
+        )
+        assert (
+            rpc("model.localSave", expected=0, model="local:latest", reviewModel="review:latest")[
+                "data"
+            ]["version"]
+            == 1
+        )
         assert rpc("model.localSave", expected=0, model=None)["error"] == "CONFLICT"
         project = rpc("project.create", name="Local test", commandId=str(uuid4()))["data"]
         scope = {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
-        chapter = rpc("story.save", **scope, id=None, expected=0, commandId=str(uuid4()),
-                      draft={"kind": "chapter", "title": "Harbor", "notes": "", "order": 1,
-                             "references": {}})["data"]
+        chapter = rpc(
+            "story.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            draft={"kind": "chapter", "title": "Harbor", "notes": "", "order": 1, "references": {}},
+        )["data"]
         target = {**scope, "id": chapter["id"], "version": chapter["version"]}
         job = rpc("story.writerStart", **target, brief="Write a scene")["data"]["jobId"]
         until = monotonic() + 4
@@ -173,8 +229,14 @@ def test_desktop_selects_installed_local_models_for_writer_and_reviewer(
         assert result["data"]["preview"]["text"] == "The harbor woke."
         assert requests[-1][1]["model"] == "local:latest"
         seen = len(requests)
-        run = rpc("workflow.start", **target, commandId=str(uuid4()), brief="Write a scene",
-                  tokens=65536, seconds=30)["data"]["id"]
+        run = rpc(
+            "workflow.start",
+            **target,
+            commandId=str(uuid4()),
+            brief="Write a scene",
+            tokens=65536,
+            seconds=30,
+        )["data"]["id"]
         until = monotonic() + 5
         while monotonic() < until:
             detail = rpc("workflow.read", **scope, runId=run)["data"]
@@ -184,16 +246,48 @@ def test_desktop_selects_installed_local_models_for_writer_and_reviewer(
         assert detail["state"] == "Reviewing"
         generated = [entry for entry in requests[seen:] if isinstance(entry, tuple)]
         assert [body["model"] for _, body in generated] == ["local:latest", "review:latest"]
-        world = rpc("story.save", **scope, id=None, expected=0, commandId=str(uuid4()),
-                    draft={"kind": "world_entity", "title": "Harbor", "notes": "Dock plans", "order": None,
-                           "references": {}})["data"]
-        event = rpc("story.save", **scope, id=None, expected=0, commandId=str(uuid4()),
-                    draft={"kind": "narrative_event", "title": "Tide", "notes": "The tide rises", "order": 1,
-                           "references": {"location": [world["id"]]}})["data"]
+        world = rpc(
+            "story.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "world_entity",
+                "title": "Harbor",
+                "notes": "Dock plans",
+                "order": None,
+                "references": {},
+            },
+        )["data"]
+        event = rpc(
+            "story.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "narrative_event",
+                "title": "Tide",
+                "notes": "The tide rises",
+                "order": 1,
+                "references": {"location": [world["id"]]},
+            },
+        )["data"]
         specialist = {**scope, "id": world["id"], "version": 1, "role": "impact"}
-        options = {**specialist, "brief": "Review supply", "localStoryContext": True, "evaluate": True}
-        assert rpc("model.set", baseUrl="http://127.0.0.1:12345/v1", key="test-only",
-                   model="remote-test", allowWork=True)["ok"]
+        options = {
+            **specialist,
+            "brief": "Review supply",
+            "localStoryContext": True,
+            "evaluate": True,
+        }
+        assert rpc(
+            "model.set",
+            baseUrl="http://127.0.0.1:12345/v1",
+            key="test-only",
+            model="remote-test",
+            allowWork=True,
+        )["ok"]
         assert rpc("agent.previewStart", **options)["error"] == "MODEL_LOCAL_CONTEXT_REQUIRED"
         assert rpc("model.clear")["ok"]
         seen = len(requests)
@@ -205,13 +299,21 @@ def test_desktop_selects_installed_local_models_for_writer_and_reviewer(
                 break
             sleep(0.02)
         preview = result["data"]["preview"]
-        link = {"id": event["id"], "version": 1, "kind": "narrative_event", "title": "Tide",
-                "role": "location", "direction": "incoming"}
+        link = {
+            "id": event["id"],
+            "version": 1,
+            "kind": "narrative_event",
+            "title": "Tide",
+            "role": "location",
+            "direction": "incoming",
+        }
         assert preview["storySources"] == [link]
         assert preview["evaluation"]["status"] == "reviewed"
-        generated = [entry[1] for entry in requests[seen:] if isinstance(entry, tuple)]
-        assert [body["model"] for body in generated] == ["local:latest", "review:latest"]
-        for body in generated:
+        generated_bodies: list[dict[str, Any]] = [
+            entry[1] for entry in requests[seen:] if isinstance(entry, tuple)
+        ]
+        assert [body["model"] for body in generated_bodies] == ["local:latest", "review:latest"]
+        for body in generated_bodies:
             assert json.loads(body["messages"][1]["content"])["linked_story_drafts"] == [
                 {**link, "excerpt": "The tide rises"},
             ]
@@ -220,7 +322,10 @@ def test_desktop_selects_installed_local_models_for_writer_and_reviewer(
         assert archived["report"]["storySources"] == [link]
         assert Profile(tmp_path.resolve()).local_model() == (1, "local:latest", "review:latest")
         assert rpc("model.localSave", expected=1, model=None, reviewModel=None)["data"] == {
-            "version": 2, "model": None, "reviewModel": None, "startupModel": None,
+            "version": 2,
+            "model": None,
+            "reviewModel": None,
+            "startupModel": None,
         }
     finally:
         sessions.close()
@@ -321,7 +426,7 @@ def test_strip_json_fence_and_strict_error_codes() -> None:
         def generate(self, request: GenerationRequest) -> ProviderOutput:
             return ProviderOutput(self.text, 10, 5)
 
-    gateway = ModelGateway(RawProvider('```json\n\n```'))
+    gateway = ModelGateway(RawProvider("```json\n\n```"))
     with pytest.raises(ModelError, match="MODEL_INVALID_RESPONSE"):
         gateway.generate(GenerationRequest("Return JSON", "Input", {"type": "object"}))
 
@@ -465,7 +570,9 @@ def test_creative_suggestions_verbatim_subclause_and_dedup() -> None:
         "questions": ["真相何时揭晓？"],
         "intent_indices": [0, 1, 0],
     }
-    provider.payload = {"directions": [direction, {**direction, "title": "双线逃亡", "intent_indices": [1, 1]}]}
+    provider.payload = {
+        "directions": [direction, {**direction, "title": "双线逃亡", "intent_indices": [1, 1]}]
+    }
     suggestions, _ = service.propose(reviewed, draft.author_id, 2)
     assert suggestions[0].intent_ids == (reviewed.intents[0].id, reviewed.intents[1].id)
     assert suggestions[1].intent_ids == (reviewed.intents[1].id,)

@@ -124,13 +124,39 @@ def test_blueprint_commands_restart_scope_and_recovery(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(desktop_identity, "_configured_gateway", lambda: ModelGateway(Provider()))
     monkeypatch.setattr(desktop_workspace, "_configured_gateway", lambda: ModelGateway(Provider()))
-    chapter = rpc("story.save", mutation=True, **scope, id=None, expected=0, draft={
-        "kind": "chapter", "title": "Harbor", "notes": "", "order": 1, "references": {},
-    })["data"]
-    workflow = {**scope, "id": chapter["id"], "version": 1, "brief": "Write", "tokens": 32000, "seconds": 20}
+    chapter = rpc(
+        "story.save",
+        mutation=True,
+        **scope,
+        id=None,
+        expected=0,
+        draft={
+            "kind": "chapter",
+            "title": "Harbor",
+            "notes": "",
+            "order": 1,
+            "references": {},
+        },
+    )["data"]
+    workflow = {
+        **scope,
+        "id": chapter["id"],
+        "version": 1,
+        "brief": "Write",
+        "tokens": 32000,
+        "seconds": 20,
+    }
     ref = {"id": final["id"], "version": 4}
-    assert rpc("workflow.start", mutation=True, **workflow, blueprint={**ref, "version": 3})["error"] == "CONFLICT"
-    assert rpc("workflow.start", mutation=True, **workflow, blueprint={"id": other["id"], "version": 1})["error"] == "NOT_FOUND"
+    assert (
+        rpc("workflow.start", mutation=True, **workflow, blueprint={**ref, "version": 3})["error"]
+        == "CONFLICT"
+    )
+    assert (
+        rpc(
+            "workflow.start", mutation=True, **workflow, blueprint={"id": other["id"], "version": 1}
+        )["error"]
+        == "NOT_FOUND"
+    )
     run_id = rpc("workflow.start", mutation=True, **workflow, blueprint=ref)["data"]["id"]
     until = monotonic() + 4
     while monotonic() < until:
@@ -159,7 +185,9 @@ def test_blueprint_commands_restart_scope_and_recovery(tmp_path: Path, monkeypat
     assert rpc("story.manuscriptSave", **save, writerJobId=job["jobId"])["error"] == "NOT_FOUND"
     stored = rpc("story.manuscriptSave", **save, writerJobId=job["jobId"], blueprint=ref)["data"]
     assert stored["revision"] == 1
-    assert stored["provenance"]["sources"][-1] == {key: value for key, value in used.items() if key != "content"}
+    assert stored["provenance"]["sources"][-1] == {
+        key: value for key, value in used.items() if key != "content"
+    }
     replace = {
         **target,
         "commandId": str(uuid4()),
@@ -214,7 +242,10 @@ def test_blueprint_commands_restart_scope_and_recovery(tmp_path: Path, monkeypat
     assert superseded["replacement"] == {"id": successor["id"], "version": successor["version"]}
     assert superseded["anchors"] == final["anchors"]
     assert rpc("story.writerPoll", **writer_target, **job, blueprint=ref)["error"] == "CONFLICT"
-    assert rpc("workflow.control", mutation=True, **scope, runId=run_id, action="accept")["error"] == "WORKFLOW_SOURCE_CHANGED"
+    assert (
+        rpc("workflow.control", mutation=True, **scope, runId=run_id, action="accept")["error"]
+        == "WORKFLOW_SOURCE_CHANGED"
+    )
     assert rpc("blueprint.supersede", **replace)["data"] == superseded
     assert rpc("blueprint.read", **second_target)["data"] == successor
     archive = {**target, "commandId": str(uuid4()), "expected": 5, "confirmed": True}
@@ -235,8 +266,15 @@ def test_blueprint_commands_restart_scope_and_recovery(tmp_path: Path, monkeypat
     assert rpc("blueprint.readRevision", **target, version=4)["data"] == final
     assert rpc("blueprint.readRevision", **target, version=7)["error"] == "NOT_FOUND"
     assert rpc("blueprint.readRevision", **target, version=0)["error"] == "INVALID_REQUEST"
-    assert rpc("blueprint.readRevision", **(target | {"branchId": fork["branch_id"]}), version=1)["error"] == "NOT_FOUND"
-    assert rpc("blueprint.readRevision", **(target | other_scope), version=1)["error"] == "NOT_FOUND"
+    assert (
+        rpc("blueprint.readRevision", **(target | {"branchId": fork["branch_id"]}), version=1)[
+            "error"
+        ]
+        == "NOT_FOUND"
+    )
+    assert (
+        rpc("blueprint.readRevision", **(target | other_scope), version=1)["error"] == "NOT_FOUND"
+    )
     assert rpc(
         "project.archive", mutation=True, projectId=scope["projectId"], expected=1, confirmed=True
     )["ok"]
@@ -322,12 +360,28 @@ def test_desktop_model_preview_is_scoped_and_does_not_write(
         assert result["preview"]["items"][0]["classification"] == "EXPLICIT"
         assert rpc("blueprint.read", **target)["data"] == draft
         assert rpc("blueprint.previewPoll", **poll)["error"] == "NOT_FOUND"
-        assert rpc("workflow.restrictionsSave", **scope, level="branch", expected=0, denied=["intents", "directions"])["ok"]
+        assert rpc(
+            "workflow.restrictionsSave",
+            **scope,
+            level="branch",
+            expected=0,
+            denied=["intents", "directions"],
+        )["ok"]
         tokens_before = rpc("budget.global.read")["data"]["usedToday"]
-        reviewed = rpc("blueprint.analyze", **target, expected=1, commandId=str(uuid4()), intents=[{
-            "content": "An isolated port.", "classification": "EXPLICIT",
-            "source_text": "An isolated port.", "confidence": 1,
-        }])
+        reviewed = rpc(
+            "blueprint.analyze",
+            **target,
+            expected=1,
+            commandId=str(uuid4()),
+            intents=[
+                {
+                    "content": "An isolated port.",
+                    "classification": "EXPLICIT",
+                    "source_text": "An isolated port.",
+                    "confidence": 1,
+                }
+            ],
+        )
         assert reviewed["ok"], reviewed
         for kind in ("intents", "directions"):
             current = {**preview, "expected": reviewed["data"]["version"]}

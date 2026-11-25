@@ -22,13 +22,23 @@ def test_cache_preference_is_authorized_and_restored(tmp_path: Path, monkeypatch
     viewer, _ = sessions.issue("viewer", None, can_write=False)
 
     def call(op, readonly=False, **fields):
-        return _request(sessions, {"op": "workspace", "window": "viewer" if readonly else "author",
-            "credential": viewer if readonly else author, "request": {"op": op, **fields}})
+        return _request(
+            sessions,
+            {
+                "op": "workspace",
+                "window": "viewer" if readonly else "author",
+                "credential": viewer if readonly else author,
+                "request": {"op": op, **fields},
+            },
+        )
 
     assert call("runtime.cacheRead", True)["data"]["version"] == 0
     assert call("runtime.cacheSave", True, expected=0, capacity=0)["error"] == "FORBIDDEN"
     assert call("runtime.cacheSave", expected=0, capacity=129)["error"] == "INVALID_REQUEST"
-    assert call("runtime.cacheSave", expected=0, capacity=0)["data"] == {"version": 1, "capacity": 0}
+    assert call("runtime.cacheSave", expected=0, capacity=0)["data"] == {
+        "version": 1,
+        "capacity": 0,
+    }
     assert call("runtime.cacheSave", expected=0, capacity=1)["error"] == "CONFLICT"
     assert cache.stats(uuid4(), uuid4(), uuid4())["capacity"] == 0
     sessions.close()

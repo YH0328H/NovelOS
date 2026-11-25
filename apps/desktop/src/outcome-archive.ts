@@ -1,8 +1,11 @@
 import { Zip, ZipPassThrough, strToU8 } from 'fflate';
 
 const extensions = new Map([
-  ['image/png', 'png'], ['image/jpeg', 'jpg'], ['video/mp4', 'mp4'],
-  ['audio/wav', 'wav'], ['audio/ogg', 'ogg'],
+  ['image/png', 'png'],
+  ['image/jpeg', 'jpg'],
+  ['video/mp4', 'mp4'],
+  ['audio/wav', 'wav'],
+  ['audio/ogg', 'ogg'],
 ]);
 
 type Media = { mime: string; base64: string };
@@ -42,7 +45,10 @@ export async function buildOutcomeArchive(
       const extension = extensions.get(mime);
       if (!extension) throw new OutcomeArchiveError('归档包中存在无法辨识的素材格式。');
       const path = `media/${id}.${extension}`;
-      add(path, Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)));
+      add(
+        path,
+        Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)),
+      );
       paths.set(id, path);
     }
     add('outcome.md', strToU8(render(paths)));

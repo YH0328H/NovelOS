@@ -67,22 +67,37 @@ def test_desktop_proposals_are_scoped_fixed_and_applied_once(tmp_path: Path) -> 
     first = draft("canon", "first canon")
     stale = draft("canon", "stale canon")
     memory = draft("memory", "isolated memory")
-    batch = call("proposal.createBatch", **scope, commandId=str(uuid4()), canon="batch canon", memory="batch memory")["data"]
+    batch = call(
+        "proposal.createBatch",
+        **scope,
+        commandId=str(uuid4()),
+        canon="batch canon",
+        memory="batch memory",
+    )["data"]
 
     def queue(kind="pending", before=None, **where):
         return call("proposal.queue", **(where or scope), queue=kind, before=before)
 
     assert queue()["data"] == {"items": [], "next": None}
     listed = {item["id"]: (item["target"], item["state"]) for item in queue("all")["data"]["items"]}
-    assert listed == {first["proposalId"]: ("canon", "Draft"), stale["proposalId"]: ("canon", "Draft"),
-                      memory["proposalId"]: ("memory", "Draft"), batch: ("batch", "Draft")}
+    assert listed == {
+        first["proposalId"]: ("canon", "Draft"),
+        stale["proposalId"]: ("canon", "Draft"),
+        memory["proposalId"]: ("memory", "Draft"),
+        batch: ("batch", "Draft"),
+    }
     other = call("project.create", name="Other", commandId=str(uuid4()))["data"]
     other_scope = {"projectId": str(other["project_id"]), "branchId": str(other["branch_id"])}
     assert queue("all", **other_scope)["data"]["items"] == []
     assert queue("all", before=batch, **other_scope)["error"] == "NOT_FOUND"
+
     def approval_count():
-        return next(row["approvals"] for row in call("runtime.overview")["data"]
-                    if row["branchId"] == scope["branchId"])
+        return next(
+            row["approvals"]
+            for row in call("runtime.overview")["data"]
+            if row["branchId"] == scope["branchId"]
+        )
+
     assert approval_count() == 0
     assert call("proposal.apply", **first, commandId=str(uuid4()))["error"] == "CONFLICT"
     assert (

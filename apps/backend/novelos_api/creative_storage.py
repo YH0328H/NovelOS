@@ -170,8 +170,13 @@ class CreativeStorage:
         return params
 
     @staticmethod
-    def _load(session: Session, params: dict[str, str], expected: int | None = None,
-              *, revision: int | None = None) -> Blueprint:
+    def _load(
+        session: Session,
+        params: dict[str, str],
+        expected: int | None = None,
+        *,
+        revision: int | None = None,
+    ) -> Blueprint:
         version_filter = "AND version=:revision" if revision is not None else ""
         row = session.execute(
             text(f"""SELECT payload,checksum,version FROM blueprint_revisions
@@ -199,10 +204,14 @@ class CreativeStorage:
             raise Unavailable("Blueprint scope or version mismatch")
         return item
 
-    def read(self, actor: Principal, grant: Grant, identifier: UUID, revision: int | None = None) -> Blueprint:
+    def read(
+        self, actor: Principal, grant: Grant, identifier: UUID, revision: int | None = None
+    ) -> Blueprint:
         with self._database.session() as session:
             return self._load(
-                session, {**self._scope(session, actor, grant, False), "id": str(identifier)}, revision=revision,
+                session,
+                {**self._scope(session, actor, grant, False), "id": str(identifier)},
+                revision=revision,
             )
 
     def list(self, actor: Principal, grant: Grant) -> list[dict[str, Any]]:
@@ -229,8 +238,12 @@ class CreativeStorage:
                 expected,
             )
 
-    def for_writing(self, session: Session, actor: Principal, grant: Grant, identifier: UUID, version: int) -> Blueprint:
-        item = self._load(session, {**self._scope(session, actor, grant, False), "id": str(identifier)}, version)
+    def for_writing(
+        self, session: Session, actor: Principal, grant: Grant, identifier: UUID, version: int
+    ) -> Blueprint:
+        item = self._load(
+            session, {**self._scope(session, actor, grant, False), "id": str(identifier)}, version
+        )
         if item.status != "CONFIRMED" or not item.confirmed_text:
             raise Conflict()
         return item

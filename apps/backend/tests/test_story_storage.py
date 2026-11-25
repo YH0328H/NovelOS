@@ -22,24 +22,45 @@ def test_story_kind_pagination(tmp_path: Path) -> None:
     token, _ = sessions.issue("main", None)
 
     def rpc(op: str, **fields: object) -> dict[str, Any]:
-        return _request(sessions, {
-            "op": "workspace", "window": "main", "credential": token,
-            "request": {"op": op, **fields},
-        }, None)
+        return _request(
+            sessions,
+            {
+                "op": "workspace",
+                "window": "main",
+                "credential": token,
+                "request": {"op": op, **fields},
+            },
+            None,
+        )
 
     project = rpc("project.create", name="Timeline", commandId=str(uuid4()))["data"]
     scope = {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
-    fork = rpc("branch.create", projectId=scope["projectId"], expected=1,
-               name="Alternate", commandId=str(uuid4()))["data"]
+    fork = rpc(
+        "branch.create",
+        projectId=scope["projectId"],
+        expected=1,
+        name="Alternate",
+        commandId=str(uuid4()),
+    )["data"]
     other_scope = {**scope, "branchId": str(fork["branch_id"])}
 
-    def save(kind: str, order: int | None, index: int,
-             identifier: str | None = None) -> dict[str, Any]:
-        return rpc("story.save", **scope, commandId=str(uuid4()), id=identifier,
-                   expected=int(identifier is not None), draft={
-                       "kind": kind, "title": f"Entry {index}", "notes": "",
-                       "order": order, "references": {},
-                   })["data"]
+    def save(
+        kind: str, order: int | None, index: int, identifier: str | None = None
+    ) -> dict[str, Any]:
+        return rpc(
+            "story.save",
+            **scope,
+            commandId=str(uuid4()),
+            id=identifier,
+            expected=int(identifier is not None),
+            draft={
+                "kind": kind,
+                "title": f"Entry {index}",
+                "notes": "",
+                "order": order,
+                "references": {},
+            },
+        )["data"]
 
     entries = []
     for index in range(23):
@@ -57,20 +78,25 @@ def test_story_kind_pagination(tmp_path: Path) -> None:
     assert refreshed["items"][1]["id"] == anchor["id"]
     assert refreshed["items"][1]["version"] == 2
     assert rpc("story.listKind", **other_scope, kind="narrative_event", after=None)["data"] == {
-        "items": [], "next": None,
+        "items": [],
+        "next": None,
     }
-    assert rpc("story.listKind", **other_scope, kind="narrative_event", after=first["next"])[
-        "error"
-    ] == "NOT_FOUND"
-    assert rpc("story.listKind", **scope, kind="character", after=first["next"])[
-        "error"
-    ] == "INVALID_REQUEST"
-    assert rpc("story.listKind", **scope, kind="narrative_event", after=f"{anchor['id']}:999")[
-        "error"
-    ] == "NOT_FOUND"
-    assert rpc("story.listKind", **scope, kind="narrative_event", after=f"{anchor['id']}:01")[
-        "error"
-    ] == "INVALID_REQUEST"
+    assert (
+        rpc("story.listKind", **other_scope, kind="narrative_event", after=first["next"])["error"]
+        == "NOT_FOUND"
+    )
+    assert (
+        rpc("story.listKind", **scope, kind="character", after=first["next"])["error"]
+        == "INVALID_REQUEST"
+    )
+    assert (
+        rpc("story.listKind", **scope, kind="narrative_event", after=f"{anchor['id']}:999")["error"]
+        == "NOT_FOUND"
+    )
+    assert (
+        rpc("story.listKind", **scope, kind="narrative_event", after=f"{anchor['id']}:01")["error"]
+        == "INVALID_REQUEST"
+    )
 
 
 def test_story_draft_scope_versions_and_restore(
@@ -84,7 +110,7 @@ def test_story_draft_scope_versions_and_restore(
     generation = None
 
     def rpc(
-        op: str, *, readonly: bool = False, other_window: bool = False, **fields: object
+        op: str, *, readonly: Any = False, other_window: Any = False, **fields: Any
     ) -> dict[str, Any]:
         result: dict[str, Any] = loads(
             dumps(
@@ -158,13 +184,22 @@ def test_story_draft_scope_versions_and_restore(
             scope, "character_relationship", "Colleagues", characters=[first["id"], second["id"]]
         )["data"]
         assert relation["version"] == 1
-        incoming = rpc("story.connections", **scope, id=first["id"], after=None, readonly=True)["data"]
+        incoming = rpc("story.connections", **scope, id=first["id"], after=None, readonly=True)[
+            "data"
+        ]
         assert incoming["outgoing"] == []
-        assert incoming["incoming"] == [{
-            "id": relation["id"], "version": 1, "title": "Colleagues",
-            "kind": "character_relationship", "role": "characters",
-        }]
-        assert rpc("story.connections", **foreign, id=first["id"], after=None)["error"] == "NOT_FOUND"
+        assert incoming["incoming"] == [
+            {
+                "id": relation["id"],
+                "version": 1,
+                "title": "Colleagues",
+                "kind": "character_relationship",
+                "role": "characters",
+            }
+        ]
+        assert (
+            rpc("story.connections", **foreign, id=first["id"], after=None)["error"] == "NOT_FOUND"
+        )
         write = {
             **scope,
             "id": first["id"],
@@ -181,18 +216,30 @@ def test_story_draft_scope_versions_and_restore(
         assert rpc("story.save", readonly=True, **write)["error"] == "FORBIDDEN"
         saved = rpc("story.save", **write)["data"]
         assert saved["version"] == 2 and rpc("story.save", **write)["data"] == saved
-        outgoing = rpc("story.connections", **scope, id=relation["id"], after=None)["data"]["outgoing"]
-        assert [(edge["id"], edge["version"], edge["title"]) for edge in outgoing] == [
-            (first["id"], 2, "Senior Navigator"), (second["id"], 1, "Pilot"),
+        outgoing = rpc("story.connections", **scope, id=relation["id"], after=None)["data"][
+            "outgoing"
         ]
-        event = save(scope, "narrative_event", "Mooring", order=0, location=[place["id"]],
-                     participants=[second["id"]])["data"]
+        assert [(edge["id"], edge["version"], edge["title"]) for edge in outgoing] == [
+            (first["id"], 2, "Senior Navigator"),
+            (second["id"], 1, "Pilot"),
+        ]
+        event = save(
+            scope,
+            "narrative_event",
+            "Mooring",
+            order=0,
+            location=[place["id"]],
+            participants=[second["id"]],
+        )["data"]
         linked = save(scope, "chapter", "Unloading", order=0, events=[event["id"]])["data"]
-        graph_context = rpc("story.chapterContext", **scope, id=linked["id"], version=1,
-                            byteBudget=8192)["data"]["components"]
+        graph_context = rpc(
+            "story.chapterContext", **scope, id=linked["id"], version=1, byteBudget=8192
+        )["data"]["components"]
         assert [(entry["source_id"], entry["reason"]) for entry in graph_context] == [
-            (linked["id"], "target_chapter"), (event["id"], "chapter_event"),
-            (place["id"], "event_location"), (second["id"], "event_participant"),
+            (linked["id"], "target_chapter"),
+            (event["id"], "chapter_event"),
+            (place["id"], "event_location"),
+            (second["id"], "event_participant"),
         ]
         assert rpc("story.save", **{**write, "commandId": str(uuid4())})["error"] == "CONFLICT"
         assert rpc("story.read", **scope, id=first["id"], version=1)["data"] == first
@@ -528,30 +575,74 @@ def test_story_draft_scope_versions_and_restore(
         assert rpc("story.chapterContext", **scope, **context)["data"] == package
         assert rpc("story.manuscriptRead", **scope, **manuscript, revision=None)["data"] == adopted
         assert rpc("story.manuscriptRead", **scope, **manuscript, revision=3)["data"] == adopted
-        chapter_update = {key: chapter[key] for key in ("kind", "title", "notes", "order", "references")}
-        assert rpc("story.save", **scope, id=chapter["id"], expected=1, commandId=str(uuid4()),
-                   draft=chapter_update | {"title": "Departure revised"})["data"]["version"] == 2
+        chapter_update = {
+            key: chapter[key] for key in ("kind", "title", "notes", "order", "references")
+        }
+        assert (
+            rpc(
+                "story.save",
+                **scope,
+                id=chapter["id"],
+                expected=1,
+                commandId=str(uuid4()),
+                draft=chapter_update | {"title": "Departure revised"},
+            )["data"]["version"]
+            == 2
+        )
         assert rpc("story.manuscriptRead", **scope, **manuscript, revision=1)["data"] == first_prose
-        assert rpc("story.manuscriptRead", **scope, **manuscript, revision=None)["error"] == "CONFLICT"
-        assert rpc("story.manuscriptRead", **fork_scope, **manuscript, revision=1)["error"] == "NOT_FOUND"
+        assert (
+            rpc("story.manuscriptRead", **scope, **manuscript, revision=None)["error"] == "CONFLICT"
+        )
+        assert (
+            rpc("story.manuscriptRead", **fork_scope, **manuscript, revision=1)["error"]
+            == "NOT_FOUND"
+        )
 
         photo = str(uuid4())
         encoded = b64encode(b"\x89PNG\r\n\x1a\nfixture").decode()
         upload = {"commandId": photo, "base64": encoded, "name": "harbor.png"}
-        assert rpc("asset.import", **scope, **(upload | {"name": "folder/harbor.png"}))["error"] == "INVALID_REQUEST"
+        assert (
+            rpc("asset.import", **scope, **(upload | {"name": "folder/harbor.png"}))["error"]
+            == "INVALID_REQUEST"
+        )
         assert rpc("asset.import", **scope, **upload)["ok"]
         assert rpc("asset.import", **scope, **upload)["ok"]
-        assert rpc("asset.import", **scope, **(upload | {"name": "other.png"}))["error"] == "CONFLICT"
+        assert (
+            rpc("asset.import", **scope, **(upload | {"name": "other.png"}))["error"] == "CONFLICT"
+        )
         assert rpc("asset.list", **scope)["data"][0]["name"] == "harbor.png"
-        assert save(fork_scope, "world_entity", "Foreign attachment", media=[photo])["error"] == "NOT_FOUND"
-        assert save(scope, "world_entity", "Not a media object", media=[place["id"]])["error"] == "NOT_FOUND"
-        assert save(scope, "world_entity", "Duplicate links", media=[photo, photo])["error"] == "INVALID_REQUEST"
+        assert (
+            save(fork_scope, "world_entity", "Foreign attachment", media=[photo])["error"]
+            == "NOT_FOUND"
+        )
+        assert (
+            save(scope, "world_entity", "Not a media object", media=[place["id"]])["error"]
+            == "NOT_FOUND"
+        )
+        assert (
+            save(scope, "world_entity", "Duplicate links", media=[photo, photo])["error"]
+            == "INVALID_REQUEST"
+        )
         linked = save(scope, "chapter", "Illustrated chapter", order=50, media=[photo])["data"]
         assert linked["references"] == {"media": [photo]}
-        filtered = rpc("story.chapterContext", **scope, id=linked["id"], version=1, byteBudget=8192)["data"]
+        filtered = rpc(
+            "story.chapterContext", **scope, id=linked["id"], version=1, byteBudget=8192
+        )["data"]
         assert photo not in dumps(filtered)
-        revised = rpc("story.save", **scope, id=linked["id"], expected=1, commandId=str(uuid4()),
-                      draft={"kind": "chapter", "title": linked["title"], "notes": "", "order": 50, "references": {}})["data"]
+        revised = rpc(
+            "story.save",
+            **scope,
+            id=linked["id"],
+            expected=1,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "chapter",
+                "title": linked["title"],
+                "notes": "",
+                "order": 50,
+                "references": {},
+            },
+        )["data"]
         assert revised["references"] == {} and revised["version"] == 2
         assert rpc("story.read", **scope, id=linked["id"], version=1)["data"] == linked
         assert rpc("asset.read", **scope, assetId=photo, version=1)["data"]["base64"] == encoded

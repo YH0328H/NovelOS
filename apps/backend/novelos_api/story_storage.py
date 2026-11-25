@@ -152,7 +152,11 @@ class StoryStorage:
             return [self._view(row) for row in rows]
 
     def search(
-        self, actor: Principal, grant: Grant, query: object, after: UUID | None,
+        self,
+        actor: Principal,
+        grant: Grant,
+        query: object,
+        after: UUID | None,
         kind: StoryKind | None = None,
     ) -> dict[str, Any]:
         if not isinstance(query, str) or not query.strip() or len(query) > 160 or "\0" in query:
@@ -160,7 +164,9 @@ class StoryStorage:
         with self._db.session() as session:
             session.execute(text("BEGIN"))
             params = self._scope(session, actor, grant, False)
-            rows = session.execute(text(f"""SELECT r.* FROM {TABLE} r
+            rows = (
+                session.execute(
+                    text(f"""SELECT r.* FROM {TABLE} r
                 WHERE {_SCOPE} AND r.id>:after
                 AND (:kind IS NULL OR json_extract(r.payload,'$.kind')=:kind)
                 AND (instr(lower(json_extract(r.payload,'$.title')), lower(:query))>0
@@ -168,15 +174,23 @@ class StoryStorage:
                 AND r.version=(SELECT MAX(h.version) FROM {TABLE} h
                     WHERE h.author_id=r.author_id AND h.project_id=r.project_id
                         AND h.branch_id=r.branch_id AND h.id=r.id)
-                ORDER BY r.id LIMIT 21"""), {
-                    **params, "query": query.strip(), "after": str(after) if after else "",
-                    "kind": kind.value if kind is not None else None,
-                }).mappings().all()
+                ORDER BY r.id LIMIT 21"""),
+                    {
+                        **params,
+                        "query": query.strip(),
+                        "after": str(after) if after else "",
+                        "kind": kind.value if kind is not None else None,
+                    },
+                )
+                .mappings()
+                .all()
+            )
             items = []
             for row in rows[:20]:
                 draft = decode(row.payload, row.checksum)
-                items.append({"id": row.id, "version": row.version,
-                              "title": draft.title, "kind": draft.kind})
+                items.append(
+                    {"id": row.id, "version": row.version, "title": draft.title, "kind": draft.kind}
+                )
             return {"items": items, "next": rows[19].id if len(rows) > 20 else None}
 
     def list_kind(
@@ -192,8 +206,10 @@ class StoryStorage:
                 if not 1 <= version < 2**63 or after != f"{UUID(raw_id)}:{version}":
                     raise ValueError("Invalid story page cursor")
                 anchor = session.execute(
-                    text(f"SELECT payload, checksum FROM {TABLE} WHERE {_SCOPE} "
-                         "AND id=:id AND version=:version"),
+                    text(
+                        f"SELECT payload, checksum FROM {TABLE} WHERE {_SCOPE} "
+                        "AND id=:id AND version=:version"
+                    ),
                     {**params, "id": raw_id, "version": version},
                 ).one_or_none()
                 if anchor is None:
@@ -202,8 +218,9 @@ class StoryStorage:
                 if draft.kind != kind:
                     raise ValueError("Story page cursor belongs to a different kind")
                 position, identifier = draft.order if draft.order is not None else -1, raw_id
-            rows = session.execute(
-                text(f"""WITH latest AS (
+            rows = (
+                session.execute(
+                    text(f"""WITH latest AS (
                     SELECT id, MAX(version) AS version FROM {TABLE} WHERE {_SCOPE} GROUP BY id
                 ), records AS (
                     SELECT r.*, coalesce(json_extract(r.payload, '$.order'), -1) AS position
@@ -212,15 +229,25 @@ class StoryStorage:
                       AND json_extract(r.payload, '$.kind')=:kind
                 ) SELECT * FROM records WHERE (position, id) > (:position, :id)
                   ORDER BY position, id LIMIT 21"""),
-                {**params, "kind": kind.value, "position": position, "id": identifier},
-            ).mappings().all()
+                    {**params, "kind": kind.value, "position": position, "id": identifier},
+                )
+                .mappings()
+                .all()
+            )
             return {
                 "items": [self._view(row) for row in rows[:20]],
                 "next": f"{rows[19].id}:{rows[19].version}" if len(rows) > 20 else None,
             }
 
-    def connections(self, actor: Principal, grant: Grant, identifier: UUID,
-                    after: UUID | None, *, include_excerpts: bool = False) -> dict[str, Any]:
+    def connections(
+        self,
+        actor: Principal,
+        grant: Grant,
+        identifier: UUID,
+        after: UUID | None,
+        *,
+        include_excerpts: bool = False,
+    ) -> dict[str, Any]:
         with self._db.session() as session:
             session.execute(text("BEGIN"))
             params = self._scope(session, actor, grant, False)
@@ -230,9 +257,14 @@ class StoryStorage:
             draft = decode(root.payload, root.checksum)
 
             def edge(row: RowMapping, node: StoryDraft, role: str) -> dict[str, Any]:
-                return {"id": row.id, "version": row.version, "kind": node.kind,
-                        "title": node.title, "role": role,
-                        **({"excerpt": node.notes[:600]} if include_excerpts else {})}
+                return {
+                    "id": row.id,
+                    "version": row.version,
+                    "kind": node.kind,
+                    "title": node.title,
+                    "role": role,
+                    **({"excerpt": node.notes[:600]} if include_excerpts else {}),
+                }
 
             outgoing = []
             if after is None:
@@ -242,23 +274,39 @@ class StoryStorage:
                         if record is None:
                             raise Unavailable("Story relationship points to a missing draft")
                         outgoing.append(edge(record, decode(record.payload, record.checksum), role))
-            records = session.execute(text(f"""SELECT r.* FROM {TABLE} r
+            records = (
+                session.execute(
+                    text(f"""SELECT r.* FROM {TABLE} r
                 WHERE r.author_id=:author AND r.project_id=:project AND r.branch_id=:branch
                 AND r.id>:after AND r.version=(SELECT max(h.version) FROM {TABLE} h
                     WHERE (h.author_id,h.project_id,h.branch_id,h.id)=
                           (r.author_id,r.project_id,r.branch_id,r.id))
                 AND EXISTS(SELECT 1 FROM json_each(r.payload,'$.references') roles,
                     json_each(roles.value) targets WHERE roles.key<>'media' AND targets.value=:id)
-                ORDER BY r.id LIMIT 21"""), {
-                    **params, "id": str(identifier), "after": str(after) if after else "",
-                }).mappings().all()
+                ORDER BY r.id LIMIT 21"""),
+                    {
+                        **params,
+                        "id": str(identifier),
+                        "after": str(after) if after else "",
+                    },
+                )
+                .mappings()
+                .all()
+            )
             incoming: list[dict[str, Any]] = []
             for record in records[:20]:
                 node = decode(record.payload, record.checksum)
-                incoming.extend(edge(record, node, role) for role in REFERENCES[node.kind]
-                                if identifier in node.references.get(role, ()))
-            return {"version": root.version, "outgoing": outgoing, "incoming": incoming,
-                    "next": records[19].id if len(records) > 20 else None}
+                incoming.extend(
+                    edge(record, node, role)
+                    for role in REFERENCES[node.kind]
+                    if identifier in node.references.get(role, ())
+                )
+            return {
+                "version": root.version,
+                "outgoing": outgoing,
+                "incoming": incoming,
+                "next": records[19].id if len(records) > 20 else None,
+            }
 
     def chapter_context(
         self,
@@ -298,6 +346,7 @@ class StoryStorage:
             conflicts: dict[UUID, VersionConflict] = {}
             included_entities: set[UUID] = set()
             scope = (actor.author_id, grant.project_id, grant.branch_id)
+
             def canonical(record: ChapterSource) -> tuple[CanonSource, StoryDraft] | None:
                 applied = applied_entity_canon(session, scope, record.id)
                 if applied is None:
@@ -315,8 +364,14 @@ class StoryStorage:
                     content = loads(canonical_text)
                     content["references"].pop(MEDIA_REFERENCE)
                     canonical_text = dumps(content, ensure_ascii=False, separators=(",", ":"))
-                return CanonSource(UUID(proposal.id), entity_version, at, canonical_text,
-                                   record.id, proposal.subject.title), draft
+                return CanonSource(
+                    UUID(proposal.id),
+                    entity_version,
+                    at,
+                    canonical_text,
+                    record.id,
+                    proposal.subject.title,
+                ), draft
 
             viewpoint = next(iter(chapter.draft.references.get("viewpoint", ())), None)
             if blueprint is not None:
@@ -324,8 +379,12 @@ class StoryStorage:
                     raise ValueError("A full blueprint cannot be supplied to a viewpoint chapter")
                 read_plan = Grant(Command.READ_BLUEPRINT, grant.project_id, grant.branch_id)
                 selected_plan = CreativeStorage(self._db).for_writing(
-                    session, Principal(actor.author_id, frozenset({read_plan})), read_plan, *blueprint,
+                    session,
+                    Principal(actor.author_id, frozenset({read_plan})),
+                    read_plan,
+                    *blueprint,
                 )
+
             def add_record(record: ChapterSource, official: tuple[CanonSource, StoryDraft] | None):
                 if record.id in included_entities:
                     return
@@ -337,8 +396,10 @@ class StoryStorage:
                 sources.append(canon)
                 if applied != record.draft:
                     conflicts[record.id] = {
-                        "kind": "version_conflict", "entity_id": str(record.id),
-                        "canon_version": canon.version, "draft_version": record.version,
+                        "kind": "version_conflict",
+                        "entity_id": str(record.id),
+                        "canon_version": canon.version,
+                        "draft_version": record.version,
                     }
 
             if viewpoint is not None and not for_review:
@@ -355,14 +416,24 @@ class StoryStorage:
                     if applied:
                         canon, draft = applied
                         projected = {**asdict(draft), "references": {}}
-                        add_record(record, (replace(canon, text=dumps(projected, ensure_ascii=False)), draft))
+                        add_record(
+                            record,
+                            (replace(canon, text=dumps(projected, ensure_ascii=False)), draft),
+                        )
                     else:
                         sources.append(replace(record, draft=replace(record.draft, references={})))
                 refs = {"viewpoint": (viewpoint,), "facts": tuple(visible_facts)}
-                target = replace(chapter, draft=replace(chapter.draft, title="", notes="", references=refs))
+                target = replace(
+                    chapter, draft=replace(chapter.draft, title="", notes="", references=refs)
+                )
                 return context_cache.compile(
-                    actor.author_id, grant.project_id, grant.branch_id, [target, *sources],
-                    byte_budget, conflicts.values(), for_review=for_review,
+                    actor.author_id,
+                    grant.project_id,
+                    grant.branch_id,
+                    [target, *sources],
+                    byte_budget,
+                    conflicts.values(),
+                    for_review=for_review,
                     withheld_facts=len(facts) - len(visible_facts),
                 )
 
@@ -375,11 +446,19 @@ class StoryStorage:
             sources.append(chapter)
             if blueprint is not None:
                 assert selected_plan.confirmed_text is not None
-                sources.append(BlueprintSource(selected_plan.id, selected_plan.version, selected_plan.updated_at.isoformat(),
-                                               selected_plan.confirmed_text))
+                sources.append(
+                    BlueprintSource(
+                        selected_plan.id,
+                        selected_plan.version,
+                        selected_plan.updated_at.isoformat(),
+                        selected_plan.confirmed_text,
+                    )
+                )
             hint = f"{chapter.draft.title}\n{chapter.draft.notes}"
             selected = None
-            research: Sequence[tuple[str, int, str, ResearchNote, Assessment, str | None, int | None]]
+            research: Sequence[
+                tuple[str, int, str, ResearchNote, Assessment, str | None, int | None]
+            ]
             if knowledge_pack is None:
                 research = verified_references(session, params, hint)
             else:
@@ -392,8 +471,10 @@ class StoryStorage:
                 pov = source(viewpoint, StoryKind.CHARACTER, "L2", "viewpoint_character")
                 add_record(pov, canonical(pov))
             event_links: dict[UUID, tuple[StoryKind, str]] = {}
-            for role, kind, reason in (("facts", StoryKind.FACT, "chapter_fact"),
-                                       ("events", StoryKind.EVENT, "chapter_event")):
+            for role, kind, reason in (
+                ("facts", StoryKind.FACT, "chapter_fact"),
+                ("events", StoryKind.EVENT, "chapter_event"),
+            ):
                 for key in chapter.draft.references.get(role, ()):
                     record = source(key, kind, "L2", reason)
                     applied = canonical(record)
@@ -405,7 +486,11 @@ class StoryStorage:
                         ):
                             for linked in effective.references.get(role_name, ()):
                                 event_links.setdefault(linked, (linked_kind, inclusion))
-                    if kind is StoryKind.FACT and viewpoint is not None and viewpoint not in effective.references.get("known_by", ()):
+                    if (
+                        kind is StoryKind.FACT
+                        and viewpoint is not None
+                        and viewpoint not in effective.references.get("known_by", ())
+                    ):
                         if applied:
                             applied = (replace(applied[0], unknown_to_viewpoint=True), effective)
                         else:
@@ -438,13 +523,27 @@ class StoryStorage:
                         sources.append(MemorySource(UUID(memory.id), rev, at, memory.after_text))
             sources.extend(
                 ResearchSource(
-                    UUID(key), rev, at, note.title, note.source, note.excerpt, assessment.confidence,
-                    pack, pack_version,
+                    UUID(key),
+                    rev,
+                    at,
+                    note.title,
+                    note.source,
+                    note.excerpt,
+                    assessment.confidence,
+                    pack,
+                    pack_version,
                 )
                 for key, rev, at, note, assessment, pack, pack_version in research
             )
-            package = context_cache.compile(actor.author_id, grant.project_id, grant.branch_id,
-                                            sources, byte_budget, conflicts.values(), for_review=for_review)
+            package = context_cache.compile(
+                actor.author_id,
+                grant.project_id,
+                grant.branch_id,
+                sources,
+                byte_budget,
+                conflicts.values(),
+                for_review=for_review,
+            )
             if selected is not None:
                 return {**package, "manifest": {**package["manifest"], "knowledge_pack": selected}}
             return package
@@ -529,10 +628,14 @@ class StoryStorage:
     ) -> None:
         params = self._scope(session, actor, grant, write)
         if historical and not write:
-            row = session.execute(
-                text(f"SELECT * FROM {TABLE} WHERE {_SCOPE} AND id=:id AND version=:version"),
-                {**params, "id": str(identifier), "version": version},
-            ).mappings().one_or_none()
+            row = (
+                session.execute(
+                    text(f"SELECT * FROM {TABLE} WHERE {_SCOPE} AND id=:id AND version=:version"),
+                    {**params, "id": str(identifier), "version": version},
+                )
+                .mappings()
+                .one_or_none()
+            )
         else:
             row = self._latest(session, params, identifier)
         if row is None or decode(row.payload, row.checksum).kind is not StoryKind.CHAPTER:
@@ -588,9 +691,11 @@ class StoryStorage:
             for role, links in draft.references.items():
                 for link in links:
                     if role == MEDIA_REFERENCE:
-                        if not session.scalar(text(f"""SELECT 1 FROM ordinary_revisions WHERE {_SCOPE}
+                        if not session.scalar(
+                            text(f"""SELECT 1 FROM ordinary_revisions WHERE {_SCOPE}
                             AND object_id=:object AND kind='asset' AND version=1"""),
-                            {**params, "object": str(link)}):
+                            {**params, "object": str(link)},
+                        ):
                             raise NotFound()
                         continue
                     reference = self._latest(session, params, link)

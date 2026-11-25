@@ -57,7 +57,11 @@ ANALYSIS_PLANS = {
     ANALYSIS_DEFINITION: ANALYSIS_PLAN,
     ANALYSIS_STYLE_DEFINITION: (*ANALYSIS_PLAN, _step("style", "context")),
     ANALYSIS_RESEARCH_DEFINITION: (*ANALYSIS_PLAN, _step("research", "context")),
-    ANALYSIS_FULL_DEFINITION: (*ANALYSIS_PLAN, _step("style", "context"), _step("research", "context")),
+    ANALYSIS_FULL_DEFINITION: (
+        *ANALYSIS_PLAN,
+        _step("style", "context"),
+        _step("research", "context"),
+    ),
 }
 PLANS = {
     DEFINITION: CHAPTER_PLAN,
@@ -68,9 +72,13 @@ PLANS = {
 }
 SPECIALIST_PLANS = {
     SPECIALIST_DEFINITION: (_step("context"), _step("specialist_generate", "context")),
-    SPECIALIST_EVALUATED_DEFINITION: (_step("context"), _step("specialist_generate", "context"),
-                                     _step("specialist_assess", "context", "specialist_generate")),
+    SPECIALIST_EVALUATED_DEFINITION: (
+        _step("context"),
+        _step("specialist_generate", "context"),
+        _step("specialist_assess", "context", "specialist_generate"),
+    ),
 }
+
 
 def plan_chapter_request(*, style: bool, evidence: bool) -> str:
     if style and evidence:
@@ -82,19 +90,23 @@ def plan_chapter_request(*, style: bool, evidence: bool) -> str:
     return DEFINITION
 
 
-_STEPS = {step.id: step for step in (
-    *STYLE_PLAN[:-1],
-    RESEARCH_PLAN[-2],
-    STYLE_PLAN[-1],
-)}
+_STEPS = {
+    step.id: step
+    for step in (
+        *STYLE_PLAN[:-1],
+        RESEARCH_PLAN[-2],
+        STYLE_PLAN[-1],
+    )
+}
 
 
 def compose(raw: object) -> tuple[Step, ...]:
     if type(raw) is not dict:
         raise ValueError("Invalid workflow steps")
     if "specialist_generate" in raw or "specialist_assess" in raw:
-        plan = SPECIALIST_PLANS[SPECIALIST_EVALUATED_DEFINITION if "specialist_assess" in raw
-                                else SPECIALIST_DEFINITION]
+        plan = SPECIALIST_PLANS[
+            SPECIALIST_EVALUATED_DEFINITION if "specialist_assess" in raw else SPECIALIST_DEFINITION
+        ]
         if raw.keys() != {step.id for step in plan} or any(
             not isinstance(raw[step.id], list)
             or any(not isinstance(dependency, str) for dependency in raw[step.id])
@@ -128,8 +140,14 @@ def compose(raw: object) -> tuple[Step, ...]:
     result: list[Step] = []
     completed: set[str] = set()
     while len(result) < len(raw):
-        ready = next((key for key in _STEPS if key not in completed and key in dependencies
-                      and dependencies[key] <= completed), None)
+        ready = next(
+            (
+                key
+                for key in _STEPS
+                if key not in completed and key in dependencies and dependencies[key] <= completed
+            ),
+            None,
+        )
         if ready is None:
             raise ValueError("Cyclic workflow dependencies")
         step = _STEPS[ready]
@@ -148,19 +166,34 @@ def is_specialist_plan(plan: tuple[Step, ...]) -> bool:
 
 def resolve_capability(step: Step, plan: tuple[Step, ...]) -> Capability | None:
     registered = CAPABILITIES.get(step.id)
-    if (step not in plan or registered is None
-            or (step.agent, step.capability) != (registered.agent, registered.id)):
+    if (
+        step not in plan
+        or registered is None
+        or (step.agent, step.capability) != (registered.agent, registered.id)
+    ):
         return None
     return registered
 
 
 def describe_steps(plan: tuple[Step, ...]) -> list[dict]:
-    return [{"id": step.id, "agent": step.agent, "capability": step.capability,
-             "dependencies": step.dependencies, "tools": CAPABILITIES[step.id].tools} for step in plan]
+    return [
+        {
+            "id": step.id,
+            "agent": step.agent,
+            "capability": step.capability,
+            "dependencies": step.dependencies,
+            "tools": CAPABILITIES[step.id].tools,
+        }
+        for step in plan
+    ]
 
 
 def capability_ids(plan: tuple[Step, ...]) -> list[str]:
-    return [identifier for step in plan for identifier in (step.capability, *CAPABILITIES[step.id].tools)]
+    return [
+        identifier
+        for step in plan
+        for identifier in (step.capability, *CAPABILITIES[step.id].tools)
+    ]
 
 
 def task_policy(step: Step, plan: tuple[Step, ...]) -> tuple[str, str]:

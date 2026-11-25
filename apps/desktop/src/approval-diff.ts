@@ -67,15 +67,30 @@ export function diffLines(beforeText: string, afterText: string): DiffLine[] {
         i++;
         j++;
       } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        result.push({ kind: 'removed', beforeLine: head + i + 1, afterLine: null, text: midBefore[i] });
+        result.push({
+          kind: 'removed',
+          beforeLine: head + i + 1,
+          afterLine: null,
+          text: midBefore[i],
+        });
         i++;
       } else {
-        result.push({ kind: 'added', beforeLine: null, afterLine: head + j + 1, text: midAfter[j] });
+        result.push({
+          kind: 'added',
+          beforeLine: null,
+          afterLine: head + j + 1,
+          text: midAfter[j],
+        });
         j++;
       }
     }
     while (i < m) {
-      result.push({ kind: 'removed', beforeLine: head + i + 1, afterLine: null, text: midBefore[i] });
+      result.push({
+        kind: 'removed',
+        beforeLine: head + i + 1,
+        afterLine: null,
+        text: midBefore[i],
+      });
       i++;
     }
     while (j < n) {
@@ -84,7 +99,12 @@ export function diffLines(beforeText: string, afterText: string): DiffLine[] {
     }
   } else {
     for (let i = 0; i < midBefore.length; i++) {
-      result.push({ kind: 'removed', beforeLine: head + i + 1, afterLine: null, text: midBefore[i] });
+      result.push({
+        kind: 'removed',
+        beforeLine: head + i + 1,
+        afterLine: null,
+        text: midBefore[i],
+      });
     }
     for (let j = 0; j < midAfter.length; j++) {
       result.push({ kind: 'added', beforeLine: null, afterLine: head + j + 1, text: midAfter[j] });

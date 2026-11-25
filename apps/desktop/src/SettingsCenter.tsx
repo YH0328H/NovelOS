@@ -79,7 +79,8 @@ export function SettingsCenter({
           <section className="cie-manifest-summary" aria-label="权限与能力限制入口">
             <strong>权限、能力限制与审批治理</strong>
             <p className="workbench-editor-footer">
-              NovelOS 严格分离「自主等级（L1–L4）」与「操作权限」：模型与 Agent 永远无法绕过作者审批写入正史或受保护记忆。
+              NovelOS 严格分离「自主等级（L1–L4）」与「操作权限」：模型与 Agent
+              永远无法绕过作者审批写入正史或受保护记忆。
             </p>
             <div className="work-row">
               <a href="#/command">前往 Command Center 管理全局/作品/分支能力限制 →</a>
@@ -89,9 +90,7 @@ export function SettingsCenter({
             </div>
           </section>
         )}
-        {section === 'backups' && (
-          <Backups canRestore={!projectId} onRestore={onRestore} />
-        )}
+        {section === 'backups' && <Backups canRestore={!projectId} onRestore={onRestore} />}
       </div>
     </section>
   );

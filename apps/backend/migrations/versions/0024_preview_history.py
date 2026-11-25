@@ -23,12 +23,18 @@ def upgrade() -> None:
     )""")
     op.execute("""CREATE INDEX ix_public_preview_scope
         ON public_preview_runs(author_id,project_id,branch_id,started_at,id)""")
-    op.execute("ALTER TABLE public_model_calls ADD COLUMN preview_id TEXT REFERENCES public_preview_runs(id)")
-    op.execute("CREATE INDEX ix_public_model_preview ON public_model_calls(preview_id,started_at,id)")
+    op.execute(
+        "ALTER TABLE public_model_calls ADD COLUMN preview_id TEXT REFERENCES public_preview_runs(id)"
+    )
+    op.execute(
+        "CREATE INDEX ix_public_model_preview ON public_model_calls(preview_id,started_at,id)"
+    )
 
 
 def downgrade() -> None:
-    if op.get_context().as_sql or op.get_bind().scalar(text("SELECT EXISTS(SELECT 1 FROM public_preview_runs)")):
+    if op.get_context().as_sql or op.get_bind().scalar(
+        text("SELECT EXISTS(SELECT 1 FROM public_preview_runs)")
+    ):
         raise RuntimeError("Restore a backup instead of discarding preview task history.")
     op.drop_index("ix_public_model_preview", table_name="public_model_calls")
     op.execute("ALTER TABLE public_model_calls DROP COLUMN preview_id")

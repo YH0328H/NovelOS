@@ -66,5 +66,7 @@ def review_style(
         **result.model_dump(),
         "trace": asdict(trace),
         "manifest": context["manifest"],
-        "sources": [{key: value for key, value in source.items() if key != "content"} for source in sources],
+        "sources": [
+            {key: value for key, value in source.items() if key != "content"} for source in sources
+        ],
     }

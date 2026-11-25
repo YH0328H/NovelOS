@@ -31,13 +31,22 @@ export type SpatialFallbackDecision = {
 
 export function detectSpatialFallback(env: FallbackEnvironment): SpatialFallbackDecision {
   if (!env.webglAvailable) {
-    return { defaultLayout: 'list', reason: '未检测到可用 WebGL 环境，已自动平滑回退至 2D 等价列表视图。' };
+    return {
+      defaultLayout: 'list',
+      reason: '未检测到可用 WebGL 环境，已自动平滑回退至 2D 等价列表视图。',
+    };
   }
   if (env.reducedMotion) {
-    return { defaultLayout: 'list', reason: '已尊重系统「减少动态效果」偏好，默认使用 2D 等价列表视图。' };
+    return {
+      defaultLayout: 'list',
+      reason: '已尊重系统「减少动态效果」偏好，默认使用 2D 等价列表视图。',
+    };
   }
   if (env.lowPerformance) {
-    return { defaultLayout: 'list', reason: '检测到低性能设备配置，已自动切换至轻量 2D 等价列表视图。' };
+    return {
+      defaultLayout: 'list',
+      reason: '检测到低性能设备配置，已自动切换至轻量 2D 等价列表视图。',
+    };
   }
   if (env.compact) {
     return { defaultLayout: 'list', reason: '当前窗口尺寸较紧凑，已自动使用 2D 等价列表视图。' };

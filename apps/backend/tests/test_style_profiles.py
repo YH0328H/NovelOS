@@ -71,10 +71,16 @@ def test_style_is_author_confirmed_scoped_frozen_and_versioned(tmp_path: Path) -
         assert save(chapter_style, 3, old["content"])["data"]["version"] == 4
         source = {"chapterId": local_id, "id": old["id"], "version": 1}
         assert invoke("style.sourceRead", readonly=True, **local, **source)["data"] == {
-            **old, "layer": "chapter",
+            **old,
+            "layer": "chapter",
         }
-        assert invoke("style.sourceRead", **local, **(source | {"version": 4}))["error"] == "NOT_FOUND"
-        assert invoke("style.sourceRead", **other, **(source | {"chapterId": other_id}))["error"] == "NOT_FOUND"
+        assert (
+            invoke("style.sourceRead", **local, **(source | {"version": 4}))["error"] == "NOT_FOUND"
+        )
+        assert (
+            invoke("style.sourceRead", **other, **(source | {"chapterId": other_id}))["error"]
+            == "NOT_FOUND"
+        )
 
         def style(scope, identifier):
             response = invoke(
@@ -94,7 +100,10 @@ def test_style_is_author_confirmed_scoped_frozen_and_versioned(tmp_path: Path) -
         assert style(other, other_id) == [("author", 1, "Plain sentences")]
 
         second, third = chapter(local), chapter(local)
-        assert invoke("style.sourceRead", **local, **(source | {"chapterId": second}))["error"] == "NOT_FOUND"
+        assert (
+            invoke("style.sourceRead", **local, **(source | {"chapterId": second}))["error"]
+            == "NOT_FOUND"
+        )
 
         def revise(identifier, before, after):
             for expected, content in enumerate((before, after)):
@@ -119,7 +128,10 @@ def test_style_is_author_confirmed_scoped_frozen_and_versioned(tmp_path: Path) -
         assert versions["next"] is None
         assert [item["revision"] for item in versions["items"]] == [2, 1]
         assert all(item["at"] for item in versions["items"])
-        assert invoke("story.manuscriptHistory", **local, **(history | {"before": 2}))["data"]["items"] == versions["items"][1:]
+        assert (
+            invoke("story.manuscriptHistory", **local, **(history | {"before": 2}))["data"]["items"]
+            == versions["items"][1:]
+        )
         assert invoke("story.manuscriptHistory", **other, **history)["error"] == "NOT_FOUND"
         opposite = revise(
             third,

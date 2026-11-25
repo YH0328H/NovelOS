@@ -67,7 +67,9 @@ test('summarizeContextManifest aggregates L1-L4 layers, omissions, conflicts, an
           omission: 'budget',
         },
       ],
-      conflicts: [{ kind: 'version_conflict', entity_id: 'e1', canon_version: 1, draft_version: 2 }],
+      conflicts: [
+        { kind: 'version_conflict', entity_id: 'e1', canon_version: 1, draft_version: 2 },
+      ],
       viewpoint: { withheld_facts: 3 },
       knowledge_pack: { id: 'kp1', version: 2, name: '钟表史料' },
       version_fingerprint: 'fp',

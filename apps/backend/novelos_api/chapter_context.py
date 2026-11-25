@@ -30,13 +30,18 @@ class VersionConflict(TypedDict):
     draft_version: int
 
 
-def version_conflicts_for_sources(context: ChapterContext, sources: list[dict[str, object]]) -> list[dict]:
+def version_conflicts_for_sources(
+    context: ChapterContext, sources: list[dict[str, object]]
+) -> list[dict]:
     raw_conflicts = context["manifest"].get("conflicts")
     conflicts = raw_conflicts if isinstance(raw_conflicts, list) else []
     by_entity = {item["entity_id"]: item for item in conflicts if isinstance(item, dict)}
     return [
-        {"source": index, "canon_version": conflict["canon_version"],
-         "draft_version": conflict["draft_version"]}
+        {
+            "source": index,
+            "canon_version": conflict["canon_version"],
+            "draft_version": conflict["draft_version"],
+        }
         for index, source in enumerate(sources)
         if source["authority"] == "applied_canon"
         and (conflict := by_entity.get(source.get("entity_id"))) is not None
@@ -116,7 +121,12 @@ class BlueprintSource:
 
 
 type WritingSource = (
-    ChapterSource | CanonSource | HistoricalSource | ResearchSource | MemorySource | StyleSource
+    ChapterSource
+    | CanonSource
+    | HistoricalSource
+    | ResearchSource
+    | MemorySource
+    | StyleSource
     | BlueprintSource
 )
 
@@ -131,9 +141,19 @@ def _source_key(source: WritingSource) -> Hashable:
     if not isinstance(source, ChapterSource):
         return source
     draft = source.draft
-    return (source.id, source.version, source.updated_at, source.layer, source.reason,
-            source.unknown_to_viewpoint, draft.kind, draft.title, draft.notes, draft.order,
-            tuple(draft.references.items()))
+    return (
+        source.id,
+        source.version,
+        source.updated_at,
+        source.layer,
+        source.reason,
+        source.unknown_to_viewpoint,
+        draft.kind,
+        draft.title,
+        draft.notes,
+        draft.order,
+        tuple(draft.references.items()),
+    )
 
 
 type CacheScope = tuple[UUID, UUID, UUID]
@@ -181,8 +201,12 @@ class ContextCache:
             return {
                 "capacity": self._capacity,
                 "entries": sum(key[:3] == scope for key in self._items),
-                "hits": 0, "misses": 0, "bypasses": 0,
-                "disabledBypasses": 0, "oversizeBypasses": 0, "evictions": 0,
+                "hits": 0,
+                "misses": 0,
+                "bypasses": 0,
+                "disabledBypasses": 0,
+                "oversizeBypasses": 0,
+                "evictions": 0,
                 **self._counts.get(scope, {}),
             }
 
@@ -194,36 +218,53 @@ class ContextCache:
             self._counts.popitem(last=False)
 
     def compile(
-        self, author: UUID, project: UUID, branch: UUID, sources: Iterable[WritingSource],
-        byte_budget: int, conflicts: Iterable[VersionConflict], *,
-        for_review: bool, withheld_facts: int | None = None,
+        self,
+        author: UUID,
+        project: UUID,
+        branch: UUID,
+        sources: Iterable[WritingSource],
+        byte_budget: int,
+        conflicts: Iterable[VersionConflict],
+        *,
+        for_review: bool,
+        withheld_facts: int | None = None,
     ) -> ChapterContext:
         selected, differences = tuple(sources), tuple(conflicts)
         scope = (author, project, branch)
         # Large candidate sets can be compiled without retaining their source text in the cache.
-        if (len(selected) > 64
-                or sum(_text_size(source) for source in selected) > 128 * 1024):
+        if len(selected) > 64 or sum(_text_size(source) for source in selected) > 128 * 1024:
             with self._lock:
                 self._record(scope, "bypasses")
                 self._record(scope, "oversizeBypasses" if self._capacity else "disabledBypasses")
-            return compile_context(project, branch, selected, byte_budget, differences,
-                                   withheld_facts=withheld_facts)
-        key = (author, project, branch, byte_budget, for_review, withheld_facts,
-               tuple(_source_key(source) for source in selected),
-               tuple(tuple(entry.items()) for entry in differences))
+            return compile_context(
+                project, branch, selected, byte_budget, differences, withheld_facts=withheld_facts
+            )
+        key = (
+            author,
+            project,
+            branch,
+            byte_budget,
+            for_review,
+            withheld_facts,
+            tuple(_source_key(source) for source in selected),
+            tuple(tuple(entry.items()) for entry in differences),
+        )
         with self._lock:
             generation = self._generation
             enabled = self._capacity > 0
             cached = self._items.get(key) if enabled else None
-            self._record(scope, "bypasses" if not enabled else "hits" if cached is not None else "misses")
+            self._record(
+                scope, "bypasses" if not enabled else "hits" if cached is not None else "misses"
+            )
             if not enabled:
                 self._record(scope, "disabledBypasses")
             if cached is not None:
                 self._items.move_to_end(key)
         if cached is not None:
             return deepcopy(cached)
-        result = compile_context(project, branch, selected, byte_budget, differences,
-                                 withheld_facts=withheld_facts)
+        result = compile_context(
+            project, branch, selected, byte_budget, differences, withheld_facts=withheld_facts
+        )
         if not enabled:
             return result
         snapshot = deepcopy(result)
@@ -258,9 +299,13 @@ context_cache = ContextCache(default_cache_capacity())
 
 
 def compile_context(
-    project: UUID, branch: UUID, sources: Iterable[WritingSource], byte_budget: int,
+    project: UUID,
+    branch: UUID,
+    sources: Iterable[WritingSource],
+    byte_budget: int,
     conflicts: Iterable[VersionConflict] = (),
-    *, withheld_facts: int | None = None,
+    *,
+    withheld_facts: int | None = None,
 ) -> ChapterContext:
     components: list[dict[str, object]] = []
     omitted: list[dict[str, object]] = []
@@ -329,7 +374,9 @@ def compile_context(
         size = len(_encode(component)) + bool(components)
         if used + size > byte_budget:
             if required:
-                raise RequiredContextTooLarge("Required Canon and chapter exceed the context budget")
+                raise RequiredContextTooLarge(
+                    "Required Canon and chapter exceed the context budget"
+                )
             omitted.append({**reference, "omission": "budget"})
         else:
             components.append(component)
@@ -357,6 +404,8 @@ def compile_context(
 def _source_content(draft: StoryDraft) -> dict[str, object]:
     content = asdict(draft)
     content["references"] = {
-        key: [str(item) for item in ids] for key, ids in draft.references.items() if key != MEDIA_REFERENCE
+        key: [str(item) for item in ids]
+        for key, ids in draft.references.items()
+        if key != MEDIA_REFERENCE
     }
     return content

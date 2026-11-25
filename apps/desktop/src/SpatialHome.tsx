@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-} from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type {
   Branch,
   CommandBranchOverview,
@@ -22,11 +16,7 @@ import {
   type GraphOrbit,
 } from './force-graph';
 import { SearchIcon } from './NarrativeIcons';
-import {
-  recordHref,
-  storyKindLabels,
-  storyRoute,
-} from './workspace-navigation';
+import { recordHref, storyKindLabels, storyRoute } from './workspace-navigation';
 import { SpatialSearch } from './SpatialSearch';
 import { OnboardingGuide } from './OnboardingGuide';
 import { workspace } from './workspace-api';
@@ -92,8 +82,8 @@ export function SpatialHome({
 }: Props) {
   const [preferredLayout, setPreferredLayout] = useState<'space' | 'list'>();
   const [compact, setCompact] = useState(() => window.matchMedia(compactQuery).matches);
-  const [reducedMotion, setReducedMotion] = useState(() =>
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  const [reducedMotion, setReducedMotion] = useState(
+    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
   const [webglAvailable] = useState(() => probeWebGLAvailable());
   const fallback = detectSpatialFallback({
@@ -119,7 +109,9 @@ export function SpatialHome({
   const linksRef = useRef<ForceGraphLink[]>([]);
   const alphaRef = useRef(0);
   const rafRef = useRef(0);
-  const dragNodeRef = useRef<{ id: string; moved: boolean; startX: number; startY: number } | null>(null);
+  const dragNodeRef = useRef<{ id: string; moved: boolean; startX: number; startY: number } | null>(
+    null,
+  );
   const panRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
 
   useEffect(() => {
@@ -211,28 +203,44 @@ export function SpatialHome({
 
       if (active && projectId && branchId) {
         try {
-          const [
-            chars,
-            worlds,
-            arcs,
-            rels,
-            chapters,
-            events,
-            foreshadows,
-            researchNotes,
-          ] = await Promise.all([
-            workspace('story.listKind', { projectId, branchId, kind: 'character', after: null }),
-            workspace('story.listKind', { projectId, branchId, kind: 'world_entity', after: null }),
-            workspace('story.listKind', { projectId, branchId, kind: 'story_arc', after: null }),
-            workspace('story.listKind', { projectId, branchId, kind: 'character_relationship', after: null }),
-            workspace('story.listKind', { projectId, branchId, kind: 'chapter', after: null }),
-            workspace('story.listKind', { projectId, branchId, kind: 'narrative_event', after: null }),
-            workspace('story.listKind', { projectId, branchId, kind: 'foreshadowing', after: null }),
-            workspace('research.search', { projectId, branchId, query: '', after: null }),
-          ]);
+          const [chars, worlds, arcs, rels, chapters, events, foreshadows, researchNotes] =
+            await Promise.all([
+              workspace('story.listKind', { projectId, branchId, kind: 'character', after: null }),
+              workspace('story.listKind', {
+                projectId,
+                branchId,
+                kind: 'world_entity',
+                after: null,
+              }),
+              workspace('story.listKind', { projectId, branchId, kind: 'story_arc', after: null }),
+              workspace('story.listKind', {
+                projectId,
+                branchId,
+                kind: 'character_relationship',
+                after: null,
+              }),
+              workspace('story.listKind', { projectId, branchId, kind: 'chapter', after: null }),
+              workspace('story.listKind', {
+                projectId,
+                branchId,
+                kind: 'narrative_event',
+                after: null,
+              }),
+              workspace('story.listKind', {
+                projectId,
+                branchId,
+                kind: 'foreshadowing',
+                after: null,
+              }),
+              workspace('research.search', { projectId, branchId, query: '', after: null }),
+            ]);
 
           const nodeIds = new Set<string>(['core']);
-          const addStory = (rec: StoryDraftRevision, orbit: GraphOrbit, status: GraphNodeStatus = 'default') => {
+          const addStory = (
+            rec: StoryDraftRevision,
+            orbit: GraphOrbit,
+            status: GraphNodeStatus = 'default',
+          ) => {
             if (nodeIds.has(rec.id)) return;
             nodeIds.add(rec.id);
             inputs.push({
@@ -240,7 +248,10 @@ export function SpatialHome({
               label: rec.title,
               subtitle: `${storyKindLabels[rec.kind]} · v${rec.version}`,
               orbit,
-              kind: rec.kind === 'character_relationship' || rec.kind === 'story_fact' ? 'story_arc' : rec.kind,
+              kind:
+                rec.kind === 'character_relationship' || rec.kind === 'story_fact'
+                  ? 'story_arc'
+                  : rec.kind,
               status,
               href: recordHref(storyRoute[rec.kind], {
                 id: rec.id,
@@ -266,9 +277,11 @@ export function SpatialHome({
           arcs.items.slice(0, 6).forEach((rec) => addStory(rec, 1));
 
           // Orbit 2: Chapters, Narrative Events
-          chapters.items.slice(0, 12).forEach((rec) =>
-            addStory(rec, 2, branchSnap && branchSnap.running > 0 ? 'active_task' : 'default'),
-          );
+          chapters.items
+            .slice(0, 12)
+            .forEach((rec) =>
+              addStory(rec, 2, branchSnap && branchSnap.running > 0 ? 'active_task' : 'default'),
+            );
           events.items.slice(0, 10).forEach((rec) => addStory(rec, 2));
 
           // Orbit 3: Foreshadowing, Research / Knowledge
@@ -409,18 +422,95 @@ export function SpatialHome({
       // If no project selected or empty branch, show orbital navigation entry nodes so the 3-orbit graph is immediately meaningful
       if (inputs.length === 1) {
         const entryNodes: ForceGraphNodeInput[] = [
-          { id: 'nav:characters', label: '人物工作室', subtitle: '第一轨道 · 人物', orbit: 1, kind: 'character', status: 'default', href: '#/characters', route: 'characters' },
-          { id: 'nav:world', label: '世界实体', subtitle: '第一轨道 · 世界观', orbit: 1, kind: 'world_entity', status: 'default', href: '#/world', route: 'world' },
-          { id: 'nav:plot', label: '故事线', subtitle: '第一轨道 · 剧情', orbit: 1, kind: 'story_arc', status: 'default', href: '#/plot', route: 'plot' },
-          { id: 'nav:writing', label: '写作工作台', subtitle: '第二轨道 · 章节', orbit: 2, kind: 'chapter', status: 'default', href: '#/writing', route: 'writing' },
-          { id: 'nav:timeline', label: '时间线', subtitle: '第二轨道 · 叙事事件', orbit: 2, kind: 'narrative_event', status: 'default', href: '#/timeline', route: 'timeline' },
-          { id: 'nav:approvals', label: '审批中心', subtitle: '治理与正史提交', orbit: 2, kind: 'route', status: branchSnap && branchSnap.approvals > 0 ? 'pending_approval' : 'default', href: '#/approvals', route: 'approvals' },
-          { id: 'nav:research', label: '研究中心', subtitle: '第三轨道 · 知识记录', orbit: 3, kind: 'research', status: 'default', href: '#/research', route: 'research' },
-          { id: 'nav:command', label: 'Command Center', subtitle: '运行与任务调度', orbit: 3, kind: 'route', status: branchSnap && branchSnap.running > 0 ? 'active_task' : 'default', href: '#/command', route: 'command' },
+          {
+            id: 'nav:characters',
+            label: '人物工作室',
+            subtitle: '第一轨道 · 人物',
+            orbit: 1,
+            kind: 'character',
+            status: 'default',
+            href: '#/characters',
+            route: 'characters',
+          },
+          {
+            id: 'nav:world',
+            label: '世界实体',
+            subtitle: '第一轨道 · 世界观',
+            orbit: 1,
+            kind: 'world_entity',
+            status: 'default',
+            href: '#/world',
+            route: 'world',
+          },
+          {
+            id: 'nav:plot',
+            label: '故事线',
+            subtitle: '第一轨道 · 剧情',
+            orbit: 1,
+            kind: 'story_arc',
+            status: 'default',
+            href: '#/plot',
+            route: 'plot',
+          },
+          {
+            id: 'nav:writing',
+            label: '写作工作台',
+            subtitle: '第二轨道 · 章节',
+            orbit: 2,
+            kind: 'chapter',
+            status: 'default',
+            href: '#/writing',
+            route: 'writing',
+          },
+          {
+            id: 'nav:timeline',
+            label: '时间线',
+            subtitle: '第二轨道 · 叙事事件',
+            orbit: 2,
+            kind: 'narrative_event',
+            status: 'default',
+            href: '#/timeline',
+            route: 'timeline',
+          },
+          {
+            id: 'nav:approvals',
+            label: '审批中心',
+            subtitle: '治理与正史提交',
+            orbit: 2,
+            kind: 'route',
+            status: branchSnap && branchSnap.approvals > 0 ? 'pending_approval' : 'default',
+            href: '#/approvals',
+            route: 'approvals',
+          },
+          {
+            id: 'nav:research',
+            label: '研究中心',
+            subtitle: '第三轨道 · 知识记录',
+            orbit: 3,
+            kind: 'research',
+            status: 'default',
+            href: '#/research',
+            route: 'research',
+          },
+          {
+            id: 'nav:command',
+            label: 'Command Center',
+            subtitle: '运行与任务调度',
+            orbit: 3,
+            kind: 'route',
+            status: branchSnap && branchSnap.running > 0 ? 'active_task' : 'default',
+            href: '#/command',
+            route: 'command',
+          },
         ];
         for (const item of entryNodes) {
           inputs.push(item);
-          graphLinks.push({ id: `orbit:${item.id}`, source: 'core', target: item.id, kind: 'orbit' });
+          graphLinks.push({
+            id: `orbit:${item.id}`,
+            source: 'core',
+            target: item.id,
+            kind: 'orbit',
+          });
         }
       }
 
@@ -577,7 +667,9 @@ export function SpatialHome({
 
   const selectedNode = selectedId ? nodeMap.get(selectedId) : undefined;
   const selectedLinks = selectedId
-    ? links.filter((l) => l.kind !== 'orbit' && (l.source === selectedId || l.target === selectedId))
+    ? links.filter(
+        (l) => l.kind !== 'orbit' && (l.source === selectedId || l.target === selectedId),
+      )
     : [];
   const relationCount = links.filter((l) => l.kind !== 'orbit').length;
 
@@ -726,7 +818,12 @@ export function SpatialHome({
               {([1, 2, 3] as const).map((orbit) => (
                 <g key={orbit}>
                   <circle cx={0} cy={0} r={ORBIT_RADII[orbit]} className="neural-orbit-ring" />
-                  <text x={0} y={-ORBIT_RADII[orbit] - 7} textAnchor="middle" className="neural-orbit-caption">
+                  <text
+                    x={0}
+                    y={-ORBIT_RADII[orbit] - 7}
+                    textAnchor="middle"
+                    className="neural-orbit-caption"
+                  >
                     {ORBIT_META[orbit]}
                   </text>
                 </g>
@@ -778,7 +875,9 @@ export function SpatialHome({
                       window.location.hash = node.href;
                     }}
                     onMouseEnter={() => setHoveredId(node.id)}
-                    onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? undefined : prev))}
+                    onMouseLeave={() =>
+                      setHoveredId((prev) => (prev === node.id ? undefined : prev))
+                    }
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
@@ -792,7 +891,9 @@ export function SpatialHome({
                       fill={halo}
                       fillOpacity={isSelected ? 0.28 : node.orbit === 0 ? 0.2 : 0.1}
                       className="neural-node-halo"
-                      filter={node.orbit === 0 || isSelected ? 'url(#glow-cyan)' : 'url(#glow-soft)'}
+                      filter={
+                        node.orbit === 0 || isSelected ? 'url(#glow-cyan)' : 'url(#glow-soft)'
+                      }
                     />
                     {/* Frosted glass ring */}
                     <circle
@@ -805,7 +906,15 @@ export function SpatialHome({
                     <circle
                       r={node.radius}
                       fill={fill}
-                      fillOpacity={node.orbit === 0 ? 0.92 : node.orbit === 1 ? 0.85 : node.orbit === 2 ? 0.72 : 0.58}
+                      fillOpacity={
+                        node.orbit === 0
+                          ? 0.92
+                          : node.orbit === 1
+                            ? 0.85
+                            : node.orbit === 2
+                              ? 0.72
+                              : 0.58
+                      }
                       stroke={isSelected ? '#FFFFFF' : 'rgba(255,255,255,0.28)'}
                       strokeWidth={isSelected ? 1.5 : 0.8}
                       className="neural-node-body"
@@ -832,12 +941,17 @@ export function SpatialHome({
               <div className="neural-inspector-head">
                 <div className="neural-inspector-title">
                   <span className="workbench-pill">
-                    {ORBIT_META[selectedNode.orbit].split('·')[0]?.trim()} · {statusLabel(selectedNode.status)}
+                    {ORBIT_META[selectedNode.orbit].split('·')[0]?.trim()} ·{' '}
+                    {statusLabel(selectedNode.status)}
                   </span>
                   <h2>{selectedNode.label}</h2>
                   <span className="work-note">{selectedNode.subtitle}</span>
                 </div>
-                <button type="button" className="glass-btn" onClick={() => setSelectedId(undefined)}>
+                <button
+                  type="button"
+                  className="glass-btn"
+                  onClick={() => setSelectedId(undefined)}
+                >
                   Esc
                 </button>
               </div>
@@ -875,7 +989,8 @@ export function SpatialHome({
                             onClick={() => setSelectedId(other.id)}
                           >
                             <span>
-                              {other.label} · <small className="work-note">{link.label ?? '关联'}</small>
+                              {other.label} ·{' '}
+                              <small className="work-note">{link.label ?? '关联'}</small>
                             </span>
                             <span aria-hidden="true">→</span>
                           </button>

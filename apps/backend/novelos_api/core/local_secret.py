@@ -26,8 +26,15 @@ def _transform(value: bytes, scope: bytes, *, encrypt: bool) -> bytes:
     release.argtypes = [c.c_void_p]
     release.restype = c.c_void_p
     api = crypt.CryptProtectData if encrypt else crypt.CryptUnprotectData
-    api.argtypes = [c.POINTER(_Blob), c.c_void_p, c.POINTER(_Blob), c.c_void_p,
-                    c.c_void_p, w.DWORD, c.POINTER(_Blob)]
+    api.argtypes = [
+        c.POINTER(_Blob),
+        c.c_void_p,
+        c.POINTER(_Blob),
+        c.c_void_p,
+        c.c_void_p,
+        w.DWORD,
+        c.POINTER(_Blob),
+    ]
     api.restype = w.BOOL
     source, entropy = c.create_string_buffer(value), c.create_string_buffer(scope)
     data = _Blob(len(value), c.addressof(source))

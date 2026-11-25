@@ -110,8 +110,7 @@ export function SpatialSearch({
     }
   }
 
-  const hasResults =
-    matchedProjects.length > 0 || storyHits.length > 0 || researchHits.length > 0;
+  const hasResults = matchedProjects.length > 0 || storyHits.length > 0 || researchHits.length > 0;
 
   return (
     <section className="spatial-search" aria-label="空间检索" aria-busy={searching}>

@@ -1,4 +1,7 @@
-import type { ChapterContext, ChapterSource } from '../../../packages/shared-types/desktop-workspace';
+import type {
+  ChapterContext,
+  ChapterSource,
+} from '../../../packages/shared-types/desktop-workspace';
 
 export type ManuscriptStats = {
   totalChars: number;

@@ -97,7 +97,7 @@ def _verify(path: Path) -> None:
                 raise RecoveryError("Invalid agent restriction target")
             schema = [(SCOPED_POLICY_REVISION,)]
         if schema == [(SCOPED_POLICY_REVISION,)]:
-            for (level, subject, raw, run, pack) in db.execute("""SELECT p.level,p.subject,p.denied,
+            for level, subject, raw, run, pack in db.execute("""SELECT p.level,p.subject,p.denied,
                 EXISTS(SELECT 1 FROM workflow_runs w WHERE (w.author_id,w.project_id,w.branch_id,w.id)=
                     (p.author_id,p.project_id,p.branch_id,p.subject)),
                 EXISTS(SELECT 1 FROM workflow_packs w WHERE (w.author_id,w.project_id,w.branch_id,'pack:'||w.id)=
@@ -107,7 +107,10 @@ def _verify(path: Path) -> None:
                     validate_denied(json.loads(raw))
                 except ValueError as exc:
                     raise RecoveryError("Invalid scoped workflow restrictions") from exc
-                if not ((level == "task" and run) or (level == "workflow" and (subject in PLANS or pack))):
+                if not (
+                    (level == "task" and run)
+                    or (level == "workflow" and (subject in PLANS or pack))
+                ):
                     raise RecoveryError("Invalid scoped workflow restriction target")
             # This revision adds the policy table without changing earlier verification rules.
             schema = [(PREVIEW_HISTORY_REVISION,)]
@@ -295,17 +298,34 @@ def _verify(path: Path) -> None:
                 raise RecoveryError("Invalid research origin reference")
         if schema == [(SEARCH_REVISION,)] or has_entities:
             db.execute("SELECT rowid FROM research_search LIMIT 1").fetchone()
-        if schema in ([(MODEL_USAGE_REVISION,)], [(AGENT_REVISION,)], [(PUBLIC_CALLS_REVISION,)],
-                      [(RESTRICTIONS_REVISION,)], [(PREVIEW_HISTORY_REVISION,)]) and db.execute("""
+        if (
+            schema
+            in (
+                [(MODEL_USAGE_REVISION,)],
+                [(AGENT_REVISION,)],
+                [(PUBLIC_CALLS_REVISION,)],
+                [(RESTRICTIONS_REVISION,)],
+                [(PREVIEW_HISTORY_REVISION,)],
+            )
+            and db.execute("""
             SELECT 1 FROM direct_model_usage u JOIN projects p ON p.id=u.project_id
             WHERE u.author_id<>p.author_id OR typeof(u.tokens)<>'integer' OR u.tokens<0
                 OR date(u.day) IS NOT u.day LIMIT 1
-        """).fetchone():
+        """).fetchone()
+        ):
             raise RecoveryError("Invalid model usage")
-        if schema in ([(AGENT_REVISION,)], [(PUBLIC_CALLS_REVISION,)], [(RESTRICTIONS_REVISION,)],
-                      [(PREVIEW_HISTORY_REVISION,)]):
+        if schema in (
+            [(AGENT_REVISION,)],
+            [(PUBLIC_CALLS_REVISION,)],
+            [(RESTRICTIONS_REVISION,)],
+            [(PREVIEW_HISTORY_REVISION,)],
+        ):
             db.execute("SELECT role FROM agent_definitions LIMIT 1").fetchone()
-        if schema in ([(PUBLIC_CALLS_REVISION,)], [(RESTRICTIONS_REVISION,)], [(PREVIEW_HISTORY_REVISION,)]):
+        if schema in (
+            [(PUBLIC_CALLS_REVISION,)],
+            [(RESTRICTIONS_REVISION,)],
+            [(PREVIEW_HISTORY_REVISION,)],
+        ):
             db.execute("SELECT kind,status,tokens FROM public_model_calls LIMIT 1").fetchone()
         if schema == [(PREVIEW_HISTORY_REVISION,)]:
             db.execute("SELECT status,finished_at FROM public_preview_runs LIMIT 1").fetchone()
@@ -316,12 +336,23 @@ def _verify(path: Path) -> None:
         if schema in ([(RESTRICTIONS_REVISION,)], [(PREVIEW_HISTORY_REVISION,)]):
             for (raw,) in db.execute("SELECT denied FROM workflow_restrictions"):
                 values = json.loads(raw)
-                if (not isinstance(values, list) or any(not isinstance(value, str) or value not in RESTRICTABLE
-                        for value in values) or len(values) != len(set(values))):
+                if (
+                    not isinstance(values, list)
+                    or any(
+                        not isinstance(value, str) or value not in RESTRICTABLE for value in values
+                    )
+                    or len(values) != len(set(values))
+                ):
                     raise RecoveryError("Invalid workflow restrictions")
-        if schema in ([(PACK_REVISION,)], [(BUDGET_REVISION,)], [(MODEL_USAGE_REVISION,)],
-                      [(AGENT_REVISION,)], [(PUBLIC_CALLS_REVISION,)], [(RESTRICTIONS_REVISION,)],
-                      [(PREVIEW_HISTORY_REVISION,)]):
+        if schema in (
+            [(PACK_REVISION,)],
+            [(BUDGET_REVISION,)],
+            [(MODEL_USAGE_REVISION,)],
+            [(AGENT_REVISION,)],
+            [(PUBLIC_CALLS_REVISION,)],
+            [(RESTRICTIONS_REVISION,)],
+            [(PREVIEW_HISTORY_REVISION,)],
+        ):
             try:
                 for (graph,) in db.execute("SELECT graph FROM workflow_packs"):
                     compose(json.loads(graph))
@@ -331,9 +362,14 @@ def _verify(path: Path) -> None:
                     if definition in PLANS:
                         continue
                     identifier, version = pack_reference(definition)
-                    if db.execute("""SELECT 1 FROM workflow_packs WHERE author_id=? AND project_id=?
+                    if (
+                        db.execute(
+                            """SELECT 1 FROM workflow_packs WHERE author_id=? AND project_id=?
                         AND branch_id=? AND id=? AND version=? AND enabled=1""",
-                        (author, project, branch, identifier, version)).fetchone() is None:
+                            (author, project, branch, identifier, version),
+                        ).fetchone()
+                        is None
+                    ):
                         raise RecoveryError("Workflow run has no valid pack revision")
             except ValueError as exc:
                 raise RecoveryError("Invalid workflow pack or run reference") from exc
@@ -360,8 +396,16 @@ def _publish(content: bytes, scratch: Path, target: Path) -> bool:
         os.link(native_path(pending), native_path(target))
     except FileExistsError:
         return False
+    except PermissionError:
+        if native_path(target).exists():
+            return False
+        try:
+            os.replace(native_path(pending), native_path(target))
+        except FileExistsError:
+            return False
+        return True
     finally:
-        native_path(pending).unlink()
+        native_path(pending).unlink(missing_ok=True)
     return True
 
 
@@ -459,5 +503,8 @@ def restore(repository: Path, identifier: UUID, target: Path) -> Path:
             raise RecoveryError("Restored database checksum does not match")
         _verify(recovered)
         _audit(recovered, "backup_restored", identifier)
-        os.link(native_path(recovered), native_path(target / DATABASE))
+        try:
+            os.link(native_path(recovered), native_path(target / DATABASE))
+        except PermissionError:
+            os.replace(native_path(recovered), native_path(target / DATABASE))
     return target / DATABASE

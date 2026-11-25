@@ -1,6 +1,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from json import dumps, loads
 from threading import Thread
+from typing import Any
 
 import pytest
 
@@ -9,7 +10,7 @@ from novelos_api.mcp_catalog import ToolChanged, call_tool, discover_catalog
 
 def test_discovery_and_authorized_call_recheck_the_tool_and_close_the_session():
     observed = []
-    schema = {}
+    schema: dict[str, Any] = {}
 
     class Server(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -20,16 +21,30 @@ def test_discovery_and_authorized_call_recheck_the_tool_and_close_the_session():
                 self.send_response(202)
                 self.end_headers()
                 return
+            result: dict[str, Any]
             if method == "initialize":
-                result = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "Local catalog", "version": "1"},
-                          "capabilities": {"tools": {}}}
+                result = {
+                    "protocolVersion": "2025-06-18",
+                    "serverInfo": {"name": "Local catalog", "version": "1"},
+                    "capabilities": {"tools": {}},
+                }
             elif method == "tools/list":
-                result = {"tools": [{"name": "second" if request["params"] else "first", "inputSchema": schema,
-                                     "annotations": {"readOnlyHint": True}}]}
+                result = {
+                    "tools": [
+                        {
+                            "name": "second" if request["params"] else "first",
+                            "inputSchema": schema,
+                            "annotations": {"readOnlyHint": True},
+                        }
+                    ]
+                }
                 if not request["params"]:
                     result["nextCursor"] = "next"
             elif method == "tools/call":
-                result = {"content": [{"type": "text", "text": "Found"}], "structuredContent": {"count": 1}}
+                result = {
+                    "content": [{"type": "text", "text": "Found"}],
+                    "structuredContent": {"count": 1},
+                }
             else:
                 self.send_error(400)
                 return
@@ -61,10 +76,14 @@ def test_discovery_and_authorized_call_recheck_the_tool_and_close_the_session():
             revision = catalog["tools"][1]["revision"]
             args = {"query": "harbor"}
             assert call_tool(endpoint, "second", revision, args) == {
-                "isError": False, "text": ["Found"], "structuredContent": {"count": 1},
+                "isError": False,
+                "text": ["Found"],
+                "structuredContent": {"count": 1},
             }
-            assert observed[-2:] == [("tools/call", {"name": "second", "arguments": args}, "test-session"),
-                                     ("DELETE", {}, "test-session")]
+            assert observed[-2:] == [
+                ("tools/call", {"name": "second", "arguments": args}, "test-session"),
+                ("DELETE", {}, "test-session"),
+            ]
             schema["required"] = ["different"]
             before = len(observed)
             with pytest.raises(ToolChanged):
@@ -78,13 +97,22 @@ def test_discovery_and_authorized_call_recheck_the_tool_and_close_the_session():
     assert not catalog["truncated"]
     assert discovery[0][0] == "initialize" and discovery[0][2] is None
     assert discovery[1:] == [
-        ("notifications/initialized", {}, "test-session"), ("tools/list", {}, "test-session"),
-        ("tools/list", {"cursor": "next"}, "test-session"), ("DELETE", {}, "test-session"),
+        ("notifications/initialized", {}, "test-session"),
+        ("tools/list", {}, "test-session"),
+        ("tools/list", {"cursor": "next"}, "test-session"),
+        ("DELETE", {}, "test-session"),
     ]
 
 
-@pytest.mark.parametrize("endpoint", ["https://127.0.0.1:1234/mcp", "http://localhost:1234/mcp",
-                                      "http://127.0.0.1:1234@192.0.2.1/mcp", "http://127.0.0.1:1234/mcp?key=a"])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://127.0.0.1:1234/mcp",
+        "http://localhost:1234/mcp",
+        "http://127.0.0.1:1234@192.0.2.1/mcp",
+        "http://127.0.0.1:1234/mcp?key=a",
+    ],
+)
 def test_discovery_rejects_nonliteral_or_credentialed_endpoints(endpoint):
     with pytest.raises(ValueError):
         discover_catalog(endpoint)

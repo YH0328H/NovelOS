@@ -30,7 +30,12 @@ import {
   downloadMarkdown,
   fileStem,
 } from './workspace-export';
-import { linkedTab, navigationLabel, type RecordTarget, type WorkspacePage } from './workspace-navigation';
+import {
+  linkedTab,
+  navigationLabel,
+  type RecordTarget,
+  type WorkspacePage,
+} from './workspace-navigation';
 
 export function Workspace({
   page,
@@ -255,7 +260,8 @@ export function Workspace({
     setNotice(`已发起版本 ${saved.version} 的 Markdown 下载。`);
   }
 
-  const scopeMismatch = requestedTarget?.projectId !== undefined &&
+  const scopeMismatch =
+    requestedTarget?.projectId !== undefined &&
     (requestedTarget.projectId !== project?.id || requestedTarget.branchId !== branch?.id);
   const target = scopeMismatch ? undefined : requestedTarget;
 
@@ -311,7 +317,9 @@ export function Workspace({
         </div>
       </header>
       {error && <p role="alert">{error}</p>}
-      {active && scopeMismatch && <p role="status">此链接属于其他作品或分支。请先切换到对应范围。</p>}
+      {active && scopeMismatch && (
+        <p role="status">此链接属于其他作品或分支。请先切换到对应范围。</p>
+      )}
       <SpatialHome
         key={active ? `${project?.id ?? ''}:${branch?.id ?? ''}` : 'disconnected'}
         visible={!visible}
@@ -356,16 +364,27 @@ export function Workspace({
           }}
         />
       )}
-      {active && page === 'command' && <CommandOverview busy={busy} onOpen={(projectId, branchId, approvals) => {
-        const item = projects.find((candidate) => candidate.id === projectId);
-        if (!item || !allowLeave()) return;
-        void run(async () => {
-          if (project?.id !== projectId || branch?.id !== branchId) await enter(item, branchId);
-          if (approvals) window.location.hash = '#/approvals';
-          else requestAnimationFrame(() => document.getElementById('branch-command')?.scrollIntoView({ block: 'start' }));
-        });
-      }} />}
-      <div className="workspace-body-stack" hidden={!visible || page === 'backups' || page === 'settings'}>
+      {active && page === 'command' && (
+        <CommandOverview
+          busy={busy}
+          onOpen={(projectId, branchId, approvals) => {
+            const item = projects.find((candidate) => candidate.id === projectId);
+            if (!item || !allowLeave()) return;
+            void run(async () => {
+              if (project?.id !== projectId || branch?.id !== branchId) await enter(item, branchId);
+              if (approvals) window.location.hash = '#/approvals';
+              else
+                requestAnimationFrame(() =>
+                  document.getElementById('branch-command')?.scrollIntoView({ block: 'start' }),
+                );
+            });
+          }}
+        />
+      )}
+      <div
+        className="workspace-body-stack"
+        hidden={!visible || page === 'backups' || page === 'settings'}
+      >
         {!active ? null : !project ? (
           <section className="glass-surface-card" aria-label="选择或创建作品">
             <div className="work-row">
@@ -476,7 +495,9 @@ export function Workspace({
                           expected: project.version,
                           confirmed: true as const,
                         };
-                        await mutate([op, args], (commandId) => workspace(op, { ...args, commandId }));
+                        await mutate([op, args], (commandId) =>
+                          workspace(op, { ...args, commandId }),
+                        );
                         const list = await workspace('project.list', {});
                         const current = list.find((item) => item.id === project.id);
                         setProjects(list);
@@ -740,12 +761,23 @@ export function Workspace({
             )}
             {scope && (
               <div key={scope.branchId}>
-                {page === 'command' && <CommandCenter scope={scope} readOnly={archived} workflowId={workflowId} />}
+                {page === 'command' && (
+                  <CommandCenter scope={scope} readOnly={archived} workflowId={workflowId} />
+                )}
                 {page === 'memory' && <MemoryCenter scope={scope} readOnly={archived} />}
                 {page === 'advisor' && <CreativeAdvisor scope={scope} />}
-                {page === 'agents' && <AgentCenter key={workflowId ?? 'agents'} {...scope} readOnly={archived} workflowId={workflowId} />}
+                {page === 'agents' && (
+                  <AgentCenter
+                    key={workflowId ?? 'agents'}
+                    {...scope}
+                    readOnly={archived}
+                    workflowId={workflowId}
+                  />
+                )}
                 {page === 'extensions' && <ExtensionCenter scope={scope} readOnly={archived} />}
-                {page === 'outcomes' && <Outcomes scope={scope} title={project.name} readOnly={archived} />}
+                {page === 'outcomes' && (
+                  <Outcomes scope={scope} title={project.name} readOnly={archived} />
+                )}
                 <WorkspacePane active={page === 'style'}>
                   <h2>风格档案</h2>
                   <StyleLayerOverview />
@@ -758,11 +790,20 @@ export function Workspace({
                 <WorkspacePane active={visible && tab === 'blueprints'}>
                   <CreativeBlueprints scope={scope} readOnly={archived} />
                 </WorkspacePane>
-                <WorkspacePane active={visible && tab === 'story' && !writing && (page === 'world' || page === 'projects')}>
-                  {page === 'world' && <details className="story-history">
-                    <summary>核心正史</summary>
-                    <ProtectedVersions scope={scope} readOnly={archived} target="canon" />
-                  </details>}
+                <WorkspacePane
+                  active={
+                    visible &&
+                    tab === 'story' &&
+                    !writing &&
+                    (page === 'world' || page === 'projects')
+                  }
+                >
+                  {page === 'world' && (
+                    <details className="story-history">
+                      <summary>核心正史</summary>
+                      <ProtectedVersions scope={scope} readOnly={archived} target="canon" />
+                    </details>
+                  )}
                   <button
                     disabled={canWrite}
                     onClick={() =>
@@ -785,16 +826,31 @@ export function Workspace({
                   />
                 </WorkspacePane>
                 <WorkspacePane active={page === 'characters'}>
-                  <StoryWorkspace scope={scope} readOnly={archived} allowedKinds={['character', 'character_relationship']}
-                    heading="人物工作室" target={page === 'characters' ? target : undefined} />
+                  <StoryWorkspace
+                    scope={scope}
+                    readOnly={archived}
+                    allowedKinds={['character', 'character_relationship']}
+                    heading="人物工作室"
+                    target={page === 'characters' ? target : undefined}
+                  />
                 </WorkspacePane>
                 <WorkspacePane active={page === 'plot'}>
-                  <StoryWorkspace scope={scope} readOnly={archived} allowedKinds={['story_arc', 'story_fact', 'foreshadowing']}
-                    heading="剧情工作室" target={page === 'plot' ? target : undefined} />
+                  <StoryWorkspace
+                    scope={scope}
+                    readOnly={archived}
+                    allowedKinds={['story_arc', 'story_fact', 'foreshadowing']}
+                    heading="剧情工作室"
+                    target={page === 'plot' ? target : undefined}
+                  />
                 </WorkspacePane>
                 <WorkspacePane active={page === 'timeline'}>
-                  <StoryWorkspace scope={scope} readOnly={archived} allowedKinds={['narrative_event']}
-                    heading="时间线" target={page === 'timeline' ? target : undefined} />
+                  <StoryWorkspace
+                    scope={scope}
+                    readOnly={archived}
+                    allowedKinds={['narrative_event']}
+                    heading="时间线"
+                    target={page === 'timeline' ? target : undefined}
+                  />
                 </WorkspacePane>
                 <WorkspacePane active={visible && writing}>
                   <button
@@ -836,7 +892,11 @@ export function Workspace({
                   >
                     导出研究资料（Markdown）
                   </button>
-                  <ResearchWorkspace scope={scope} readOnly={archived} target={page === 'research' ? target : undefined} />
+                  <ResearchWorkspace
+                    scope={scope}
+                    readOnly={archived}
+                    target={page === 'research' ? target : undefined}
+                  />
                 </WorkspacePane>
               </div>
             )}

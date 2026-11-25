@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -14,10 +15,16 @@ from novelos_api.desktop_identity import DesktopSessions, Profile, _request
 from novelos_api.remote_model import RemoteProvider, _retry_after
 
 
-@pytest.mark.parametrize(("header", "seconds"), [
-    (None, 0), ("invalid", 0), (" 0060 ", 60),
-    ("Sun, 06 Nov 1994 08:49:37 GMT", 0), ("9999999999999999999", float("inf")),
-])
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [
+        (None, 0),
+        ("invalid", 0),
+        (" 0060 ", 60),
+        ("Sun, 06 Nov 1994 08:49:37 GMT", 0),
+        ("9999999999999999999", float("inf")),
+    ],
+)
 def test_retry_after(header, seconds):
     assert _retry_after(header) == seconds
 
@@ -34,6 +41,7 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             self.send_response(status)
             self.end_headers()
             if status == 200:
+                output: dict[str, Any]
                 if len(received) == 1:
                     output = {"connected": True}
                 elif len(received) in (4, 8):
@@ -94,7 +102,7 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             "reviewModel": "test-reviewer",
         }
 
-        def rpc(op: str, *, readonly: bool = False, **args):
+        def rpc(op: str, *, readonly: Any = False, **args: Any) -> Any:
             return _request(
                 sessions,
                 {
@@ -112,7 +120,9 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             assert rpc("model.get", readonly=True)["data"] is None
             assert rpc("model.test", confirmed=False)["error"] == "INVALID_REQUEST"
             assert not received
-            assert rpc("model.test", confirmed=True, review=True)["data"] == {"model": "test-reviewer"}
+            assert rpc("model.test", confirmed=True, review=True)["data"] == {
+                "model": "test-reviewer"
+            }
             assert received[0][:2] == ("/v1/chat/completions", "Bearer fixture-key")
             assert received[0][2]["max_completion_tokens"] == 128
             assert received[0][2]["response_format"] == {"type": "json_object"}
@@ -146,11 +156,26 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
                 == "MODEL_REMOTE_DISABLED"
             )
             assert len(received) == 3
-            assert rpc("model.set", **{**settings, "tokenLimitField": "invalid"})["error"] == "INVALID_REQUEST"
+            assert (
+                rpc("model.set", **{**settings, "tokenLimitField": "invalid"})["error"]
+                == "INVALID_REQUEST"
+            )
             assert rpc("model.set", **{**settings, "jsonMode": "off"})["error"] == "INVALID_REQUEST"
-            assert rpc("model.set", **{**settings, "allowWork": True, "tokenLimitField": "max_tokens", "jsonMode": False})["ok"]
-            assert rpc("model.get")["data"] == {**{k: v for k, v in settings.items() if k != "key"},
-                                                "allowWork": True, "tokenLimitField": "max_tokens", "jsonMode": False}
+            assert rpc(
+                "model.set",
+                **{
+                    **settings,
+                    "allowWork": True,
+                    "tokenLimitField": "max_tokens",
+                    "jsonMode": False,
+                },
+            )["ok"]
+            assert rpc("model.get")["data"] == {
+                **{k: v for k, v in settings.items() if k != "key"},
+                "allowWork": True,
+                "tokenLimitField": "max_tokens",
+                "jsonMode": False,
+            }
             assert (
                 rpc("story.writerStart", **target, brief="Write a lamp", taskStyle="x" * 1501)[
                     "error"
@@ -174,13 +199,17 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             trace = response["data"]["preview"]["trace"]
             expected_tokens = trace["input_tokens"] + trace["output_tokens"]
             assert rpc("budget.global.read")["data"]["usedToday"] == expected_tokens
-            assert rpc("budget.project.read", projectId=scope["projectId"])["data"][
-                "usedToday"
-            ] == expected_tokens
+            assert (
+                rpc("budget.project.read", projectId=scope["projectId"])["data"]["usedToday"]
+                == expected_tokens
+            )
             assert "Fictional fixture" in received[-1][2]["messages"][1]["content"]
             assert received[-1][2]["model"] == "test-model"
             assert received[-1][2]["max_tokens"] > 0
-            assert "response_format" not in received[-1][2] and "max_completion_tokens" not in received[-1][2]
+            assert (
+                "response_format" not in received[-1][2]
+                and "max_completion_tokens" not in received[-1][2]
+            )
             assert (
                 json.loads(received[-1][2]["messages"][1]["content"])["task_style"]
                 == "Concrete images"
@@ -218,16 +247,24 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             assert rpc("story.manuscriptSave", **target, expected=1, content="New version")["ok"]
             assert rpc("story.continuityStart", **review_target)["error"] == "CONFLICT"
             assert len(received) == 6
+
             def public_usage():
-                return rpc("runtime.performance", readonly=True, **scope, days=7)["data"]["directCalls"]
+                return rpc("runtime.performance", readonly=True, **scope, days=7)["data"][
+                    "directCalls"
+                ]
 
             recorded = public_usage()
             assert {row["kind"] for row in recorded} >= {"writer", "continuity"}
             assert sum(row["calls"] for row in recorded if row["kind"] == "continuity") == 2
             assert sum(row["responses"] for row in recorded if row["kind"] == "continuity") == 2
             assert all(row["unsettled"] == 0 for row in recorded)
-            assert rpc("workflow.restrictionsSave", **scope, level="project", expected=0,
-                       denied=["generate_draft", "review_draft"])["ok"]
+            assert rpc(
+                "workflow.restrictionsSave",
+                **scope,
+                level="project",
+                expected=0,
+                denied=["generate_draft", "review_draft"],
+            )["ok"]
             before_restricted = rpc("budget.global.read")["data"]["usedToday"]
             review_target["revision"] = 2
             assert review()["error"] == "WORKFLOW_CAPABILITY_RESTRICTED"
@@ -235,7 +272,9 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             assert denied_writer["ok"]
             until = monotonic() + 3
             while monotonic() < until:
-                denied_result = rpc("story.writerPoll", **target, jobId=str(denied_writer["data"]["jobId"]))
+                denied_result = rpc(
+                    "story.writerPoll", **target, jobId=str(denied_writer["data"]["jobId"])
+                )
                 if not denied_result["ok"] or denied_result["data"]["status"] == "ready":
                     break
                 sleep(0.025)
@@ -243,7 +282,9 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             assert len(received) == 6 and public_usage() == recorded
             assert rpc("budget.global.read")["data"]["usedToday"] == before_restricted
             assert rpc("story.manuscriptSave", **target, expected=2, content="Author's draft")["ok"]
-            assert rpc("workflow.restrictionsSave", **scope, level="project", expected=1, denied=[])["ok"]
+            assert rpc(
+                "workflow.restrictionsSave", **scope, level="project", expected=1, denied=[]
+            )["ok"]
             assert (
                 rpc("advisor.start", readonly=True, **scope, question="Private prompt")["error"]
                 == "FORBIDDEN"
@@ -294,8 +335,14 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             assert public_usage() == recorded
             assert rpc("budget.global.read")["data"]["usedToday"] == used
             assert rpc("budget.global.save", expected=1, dailyTokens=None)["ok"]
-            workflow = rpc("workflow.start", **target, brief="Draft and review", commandId=str(uuid4()),
-                           tokens=65536, seconds=30)["data"]["id"]
+            workflow = rpc(
+                "workflow.start",
+                **target,
+                brief="Draft and review",
+                commandId=str(uuid4()),
+                tokens=65536,
+                seconds=30,
+            )["data"]["id"]
             deadline = monotonic() + 3
             while monotonic() < deadline:
                 item = rpc("workflow.read", **scope, runId=workflow)["data"]
@@ -303,9 +350,15 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
                     break
                 sleep(0.025)
             assert item["state"] == "Reviewing"
-            assert [request["model"] for _, _, request in received[-2:]] == ["test-model", "test-reviewer"]
-            traces = {node["node_id"]: node["output"]["trace"]["model"] for node in item["attempts"]
-                      if node["output"] and "trace" in node["output"]}
+            assert [request["model"] for _, _, request in received[-2:]] == [
+                "test-model",
+                "test-reviewer",
+            ]
+            traces = {
+                node["node_id"]: node["output"]["trace"]["model"]
+                for node in item["attempts"]
+                if node["output"] and "trace" in node["output"]
+            }
             assert traces == {"write": "test-model", "continuity": "test-reviewer"}
             assert rpc("model.clear")["ok"] and rpc("model.get")["data"] is None
         finally:
@@ -333,13 +386,25 @@ def test_saved_model_is_encrypted_and_requires_fresh_session_permission(tmp_path
     profile = Profile(tmp_path.resolve())
     session = DesktopSessions(profile)
     credentials = {"main": session.issue("main", None)[0]}
-    settings = {"baseUrl": "https://fixture.test/v1", "model": "fiction-fixture", "allowWork": True,
-                "tokenLimitField": "max_tokens", "jsonMode": False}
+    settings = {
+        "baseUrl": "https://fixture.test/v1",
+        "model": "fiction-fixture",
+        "allowWork": True,
+        "tokenLimitField": "max_tokens",
+        "jsonMode": False,
+    }
     key = "local-model-credential-fixture-not-real"
 
     def call(op, *, window="main", **args):
-        return _request(session, {"op": "workspace", "window": window, "credential": credentials[window],
-                                 "request": {"op": op, **args}})
+        return _request(
+            session,
+            {
+                "op": "workspace",
+                "window": window,
+                "credential": credentials[window],
+                "request": {"op": op, **args},
+            },
+        )
 
     try:
         assert call("model.set", **settings, key=key, remember=True)["ok"]
@@ -350,8 +415,10 @@ def test_saved_model_is_encrypted_and_requires_fresh_session_permission(tmp_path
         assert key.encode() not in (tmp_path / "desktop-identity.sqlite3").read_bytes()
         session.close()
         session = DesktopSessions(Profile(tmp_path.resolve()))
-        credentials = {window: session.issue(window, None, can_write=window != "viewer")[0]
-                       for window in ("main", "another", "viewer")}
+        credentials = {
+            window: session.issue(window, None, can_write=window != "viewer")[0]
+            for window in ("main", "another", "viewer")
+        }
         assert call("model.get")["data"] is None
         assert call("model.saved", window="viewer")["data"] == settings | {"allowWork": False}
         assert call("model.activate", window="viewer", allowWork=True)["error"] == "FORBIDDEN"
@@ -375,7 +442,12 @@ def test_output_truncation_and_reasoning_token_bounds(tmp_path: Path) -> None:
 
     default_req = GenerationRequest("Return JSON", "Input", {"type": "object"})
     assert default_req.max_output_tokens == 4096
-    assert GenerationRequest("Return JSON", "Input", {"type": "object"}, max_output_tokens=16_384).max_output_tokens == 16_384
+    assert (
+        GenerationRequest(
+            "Return JSON", "Input", {"type": "object"}, max_output_tokens=16_384
+        ).max_output_tokens
+        == 16_384
+    )
     with pytest.raises(ValueError, match="Invalid generation request"):
         GenerationRequest("Return JSON", "Input", {"type": "object"}, max_output_tokens=16_385)
 
@@ -390,7 +462,10 @@ def test_output_truncation_and_reasoning_token_bounds(tmp_path: Path) -> None:
                         "choices": [
                             {
                                 "finish_reason": "length",
-                                "message": {"role": "assistant", "reasoning_content": "thinking..."},
+                                "message": {
+                                    "role": "assistant",
+                                    "reasoning_content": "thinking...",
+                                },
                             }
                         ],
                         "usage": {"prompt_tokens": 100, "completion_tokens": 4096},
@@ -439,7 +514,7 @@ def test_output_truncation_and_reasoning_token_bounds(tmp_path: Path) -> None:
 
 
 def test_fenced_connection_check_and_invalid_response_passthrough(tmp_path: Path) -> None:
-    replies = ['```json\n{"connected": true}\n```', 'not valid json']
+    replies = ['```json\n{"connected": true}\n```', "not valid json"]
 
     class FenceService(BaseHTTPRequestHandler):
         def do_POST(self) -> None:

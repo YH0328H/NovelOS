@@ -54,7 +54,11 @@ export const ORBIT_RADII: Record<GraphOrbit, number> = {
   3: 372,
 };
 
-export function baseRadiusForOrbit(orbit: GraphOrbit, degree: number, status: GraphNodeStatus): number {
+export function baseRadiusForOrbit(
+  orbit: GraphOrbit,
+  degree: number,
+  status: GraphNodeStatus,
+): number {
   const base = orbit === 0 ? 30 : orbit === 1 ? 14 : orbit === 2 ? 10.5 : 8;
   const degreeBonus = orbit === 0 ? 0 : Math.min(4.5, degree * 0.85);
   const statusBonus = status === 'default' ? 0 : 1.5;

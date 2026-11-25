@@ -78,8 +78,16 @@ def _json(value: object) -> str:
 
 
 def _restricted_policy(decision: dict, restrictions: list[str], capability: str) -> str:
-    return _json({**decision, "decision": "DENY", "reason": "EXPLICIT_CAPABILITY_RESTRICTION",
-                  "source": "author_settings", "restrictedBy": restrictions, "restrictedCapability": capability})
+    return _json(
+        {
+            **decision,
+            "decision": "DENY",
+            "reason": "EXPLICIT_CAPABILITY_RESTRICTION",
+            "source": "author_settings",
+            "restrictedBy": restrictions,
+            "restrictedCapability": capability,
+        }
+    )
 
 
 def evidence_gate(output: dict) -> bool:
@@ -89,9 +97,16 @@ def evidence_gate(output: dict) -> bool:
 def quality_gates(request: dict, completed: dict) -> dict[str, bool | None]:
     gates: dict[str, bool | None] = {}
     continuity = completed.get("continuity")
-    gates["continuity"] = None if continuity is None else bool(quality_assessment(
-        continuity["findings"], request.get("quality", "review_all"),
-    )["passed"])
+    gates["continuity"] = (
+        None
+        if continuity is None
+        else bool(
+            quality_assessment(
+                continuity["findings"],
+                request.get("quality", "review_all"),
+            )["passed"]
+        )
+    )
     if request.get("requireNoStyleFindings"):
         style = completed.get("style")
         gates["style"] = None if style is None else style.get("observations") == []
@@ -200,12 +215,15 @@ class WorkflowStore:
             items = []
             for row in rows:
                 _, name = resolve_plan(session, self.scope, row.definition)
-                items.append({**self._summary(row, running), **({"definitionName": name} if name else {})})
+                items.append(
+                    {**self._summary(row, running), **({"definitionName": name} if name else {})}
+                )
             return items
 
     def list_analysis(self, after: UUID | None) -> _list[dict[str, object]]:
         with self.transaction() as session:
-            rows = session.execute(text("""SELECT r.*,
+            rows = session.execute(
+                text("""SELECT r.*,
                 json_extract(r.request, '$.manuscriptRevision') AS manuscript_revision,
                 json_extract(c.payload, '$.title') AS chapter_title
                 FROM workflow_runs r LEFT JOIN story_draft_revisions c
@@ -220,36 +238,65 @@ class WorkflowStore:
             items = []
             for row in rows:
                 _, name = resolve_plan(session, self.scope, row.definition)
-                items.append({**self._summary(row, None),
-                              "chapterTitle": row.chapter_title,
-                              "manuscriptRevision": row.manuscript_revision,
-                              **({"definitionName": name} if name else {})})
+                items.append(
+                    {
+                        **self._summary(row, None),
+                        "chapterTitle": row.chapter_title,
+                        "manuscriptRevision": row.manuscript_revision,
+                        **({"definitionName": name} if name else {}),
+                    }
+                )
             return items
 
     def catalog(self, after: UUID | None) -> _list[dict[str, object]]:
         with self.transaction() as session:
-            def describe(definition, steps):
-                return {"id": definition, "plan": describe_steps(steps),
-                        "restrictedCapabilities": inherited_model_restrictions(
-                            session, self.scope, definition, capability_ids(steps),
-                        )}
 
-            results: _list[dict[str, object]] = [] if after else [
-                describe(key, steps) for key, steps in (PLANS | SPECIALIST_PLANS).items()
-            ]
-            if session.scalar(text("SELECT 1 FROM sqlite_master WHERE name='workflow_packs'")) is None:
+            def describe(definition, steps):
+                return {
+                    "id": definition,
+                    "plan": describe_steps(steps),
+                    "restrictedCapabilities": inherited_model_restrictions(
+                        session,
+                        self.scope,
+                        definition,
+                        capability_ids(steps),
+                    ),
+                }
+
+            results: _list[dict[str, object]] = (
+                []
+                if after
+                else [describe(key, steps) for key, steps in (PLANS | SPECIALIST_PLANS).items()]
+            )
+            if (
+                session.scalar(text("SELECT 1 FROM sqlite_master WHERE name='workflow_packs'"))
+                is None
+            ):
                 return results
-            for pack in pack_heads(session, self.scope, str(after) if after else "", enabled_only=True):
-                results.append({**describe(pack_definition(pack.id, pack.version), compose(loads(pack.graph))),
-                                "packId": pack.id, "name": pack.name, "version": pack.version})
+            for pack in pack_heads(
+                session, self.scope, str(after) if after else "", enabled_only=True
+            ):
+                results.append(
+                    {
+                        **describe(
+                            pack_definition(pack.id, pack.version), compose(loads(pack.graph))
+                        ),
+                        "packId": pack.id,
+                        "name": pack.name,
+                        "version": pack.version,
+                    }
+                )
             return results
 
     def _effective_request(self, session: Session, row) -> dict:
         request = loads(row.request)
         # Keep the original submission immutable for start-command replay.
-        amendment = session.scalar(text("""SELECT action FROM workflow_actions
+        amendment = session.scalar(
+            text("""SELECT action FROM workflow_actions
             WHERE author_id=:author AND run_id=:run AND json_valid(action)
-            ORDER BY rowid DESC LIMIT 1"""), {**self.scope, "run": row.id})
+            ORDER BY rowid DESC LIMIT 1"""),
+            {**self.scope, "run": row.id},
+        )
         if amendment:
             request.update(loads(amendment)["budget"])
         return request
@@ -270,13 +317,20 @@ class WorkflowStore:
                 if node.state == "Succeeded" and result is not None:
                     completed[node.node_id] = result
                 if node.node_id == "context" and result:
-                    result = {"specialistContext": result["manifest"], "specialistSources": result["components"]} if is_specialist_plan(plan) else {
-                        "manifest": result["manifest"],
-                        "sources": [
-                            {key: val for key, val in source.items() if key != "content"}
-                            for source in result["components"]
-                        ],
-                    }
+                    result = (
+                        {
+                            "specialistContext": result["manifest"],
+                            "specialistSources": result["components"],
+                        }
+                        if is_specialist_plan(plan)
+                        else {
+                            "manifest": result["manifest"],
+                            "sources": [
+                                {key: val for key, val in source.items() if key != "content"}
+                                for source in result["components"]
+                            ],
+                        }
+                    )
                 attempts.append({**dict(node), "output": result, "policy": loads(node.policy)})
             request = self._effective_request(session, row)
             return {
@@ -289,10 +343,18 @@ class WorkflowStore:
                 "budgetTokensUsed": sum(node["tokens"] for node in attempts),
             }
 
-    def create(self, run: str, chapter: str, version: int, request: dict[str, object],
-               definition: str = DEFINITION) -> str:
+    def create(
+        self,
+        run: str,
+        chapter: str,
+        version: int,
+        request: dict[str, object],
+        definition: str = DEFINITION,
+    ) -> str:
         denied = validate_denied(request.get("initialDeniedCapabilities", []))
-        request = {key: value for key, value in request.items() if key != "initialDeniedCapabilities"}
+        request = {
+            key: value for key, value in request.items() if key != "initialDeniedCapabilities"
+        }
         if denied:
             request["initialDeniedCapabilities"] = denied
         payload = _json(request)
@@ -319,21 +381,39 @@ class WorkflowStore:
             specialist = is_specialist_plan(plan)
             if specialist != ("specialist" in request):
                 raise ValueError("Specialist input and workflow plan do not match")
-            if analysis and not specialist and not any(step.id == "style" for step in plan) and {"skill", "taskStyle"} & request.keys():
+            if (
+                analysis
+                and not specialist
+                and not any(step.id == "style" for step in plan)
+                and {"skill", "taskStyle"} & request.keys()
+            ):
                 raise ValueError("Style guidance needs a style review step")
-            if analysis and not specialist and "knowledgePack" in request and not any(step.id == "research" for step in plan):
+            if (
+                analysis
+                and not specialist
+                and "knowledgePack" in request
+                and not any(step.id == "research" for step in plan)
+            ):
                 raise ValueError("A knowledge pack needs a research review step")
             if not set(denied) <= set(capability_ids(plan)):
                 raise ValueError("Task restriction does not match its workflow")
-            if request.get("requireVerifiedEvidence") and not any(step.id == "research" for step in plan):
+            if request.get("requireVerifiedEvidence") and not any(
+                step.id == "research" for step in plan
+            ):
                 raise ValueError("Evidence gate requires a research review step")
-            if request.get("requireNoStyleFindings") and not any(step.id == "style" for step in plan):
+            if request.get("requireNoStyleFindings") and not any(
+                step.id == "style" for step in plan
+            ):
                 raise ValueError("Style gate requires a style review step")
-            if request.get("styleSkill") is not None and not any(step.id == "style" for step in plan):
+            if request.get("styleSkill") is not None and not any(
+                step.id == "style" for step in plan
+            ):
                 raise ValueError("Style skill requires a style review step")
             for key in ("skill", "styleSkill"):
                 if isinstance(ref := request.get(key), dict):
-                    SkillRegistry(self.db, self.actor, self.grant).bind(session, UUID(str(ref["id"])), int(ref["version"]))
+                    SkillRegistry(self.db, self.actor, self.grant).bind(
+                        session, UUID(str(ref["id"])), int(ref["version"])
+                    )
             session.execute(
                 text("""INSERT INTO workflow_runs VALUES
                 (:id,:author,:project,:branch,:chapter,:version,:definition,:request,NULL,'Queued',:at,:at)"""),
@@ -351,8 +431,9 @@ class WorkflowStore:
                 save_scoped_rule(session, self.scope, "task", run, 1, denied)
             return "Queued"
 
-    def control(self, run: str, command: str, action: str, active: str | None,
-                *, budget: dict | None = None) -> str:
+    def control(
+        self, run: str, command: str, action: str, active: str | None, *, budget: dict | None = None
+    ) -> str:
         recorded = action if budget is None else _json({"action": action, "budget": budget})
         with self.transaction(write=True) as session:
             row = self._get(session, run)
@@ -380,13 +461,17 @@ class WorkflowStore:
             if state not in permitted:
                 raise Conflict()
             if budget is not None:
-                last_error = session.scalar(text("""SELECT error FROM workflow_nodes WHERE run_id=:run
-                    ORDER BY rowid DESC LIMIT 1"""), {"run": run})
+                last_error = session.scalar(
+                    text("""SELECT error FROM workflow_nodes WHERE run_id=:run
+                    ORDER BY rowid DESC LIMIT 1"""),
+                    {"run": run},
+                )
                 if action != "retry" or state != "Failed" or last_error != "WORKFLOW_BUDGET":
                     raise Conflict()
                 current = self._effective_request(session, row)
-                if (any(budget[key] < current[key] for key in budget)
-                        or all(budget[key] == current[key] for key in budget)):
+                if any(budget[key] < current[key] for key in budget) or all(
+                    budget[key] == current[key] for key in budget
+                ):
                     raise ValueError("New workflow limits must increase the existing budget")
             if action == "accept":
                 latest = session.execute(
@@ -395,17 +480,30 @@ class WorkflowStore:
                         WHERE a.run_id=n.run_id AND a.node_id=n.node_id)"""),
                     {"run": run},
                 ).mappings()
-                completed = {item.node_id: item.output for item in latest if item.state == "Succeeded"}
+                completed = {
+                    item.node_id: item.output for item in latest if item.state == "Succeeded"
+                }
                 plan, _ = resolve_plan(session, self.scope, row.definition)
                 if any(not completed.get(step.id) for step in plan):
                     raise Conflict()
                 request = loads(row.request)
-                if not all(quality_gates(request, {key: loads(value) for key, value in completed.items()}).values()):
+                if not all(
+                    quality_gates(
+                        request, {key: loads(value) for key, value in completed.items()}
+                    ).values()
+                ):
                     raise ModelError("WORKFLOW_QUALITY")
                 checkpoint = loads(completed["context"])
                 chapter = UUID(row.chapter_id)
-                _require_current_snapshot(self.db, session, self.actor, self.grant, chapter,
-                                          row.chapter_version, checkpoint)
+                _require_current_snapshot(
+                    self.db,
+                    session,
+                    self.actor,
+                    self.grant,
+                    chapter,
+                    row.chapter_version,
+                    checkpoint,
+                )
             self._state(session, run, target)
             session.execute(
                 text("INSERT INTO workflow_actions VALUES(:author,:command,:run,:action,:at)"),
@@ -439,21 +537,32 @@ class WorkflowStore:
             attempt = prior.attempt + 1 if prior else 1
             blocked, restrictions = self._blocked(session, row, step)
             if restrictions and decision["decision"] == "ALLOW":
-                if (prior and prior.error == "WORKFLOW_CAPABILITY_RESTRICTED" and prior.state == "Failed"
-                        and loads(prior.policy).get("restrictedBy") == restrictions
-                        and loads(prior.policy).get("restrictedCapability", decision.get("capability")) == blocked):
+                if (
+                    prior
+                    and prior.error == "WORKFLOW_CAPABILITY_RESTRICTED"
+                    and prior.state == "Failed"
+                    and loads(prior.policy).get("restrictedBy") == restrictions
+                    and loads(prior.policy).get("restrictedCapability", decision.get("capability"))
+                    == blocked
+                ):
                     self._state(session, run, "Paused")
                     return None
                 if attempt > 10:
                     self._state(session, run, "Failed")
                     return None
                 at = _now()
-                session.execute(text("""INSERT INTO workflow_nodes
+                session.execute(
+                    text("""INSERT INTO workflow_nodes
                     (run_id,node_id,attempt,state,policy,error,started_at,finished_at)
-                    VALUES (:run,:step,:attempt,'Failed',:policy,'WORKFLOW_CAPABILITY_RESTRICTED',:at,:at)"""), {
-                    "run": run, "step": step, "attempt": attempt, "at": at,
-                    "policy": _restricted_policy(decision, restrictions, blocked),
-                })
+                    VALUES (:run,:step,:attempt,'Failed',:policy,'WORKFLOW_CAPABILITY_RESTRICTED',:at,:at)"""),
+                    {
+                        "run": run,
+                        "step": step,
+                        "attempt": attempt,
+                        "at": at,
+                        "policy": _restricted_policy(decision, restrictions, blocked),
+                    },
+                )
                 self._state(session, run, "Paused")
                 return None
             if attempt > 10:
@@ -482,15 +591,20 @@ class WorkflowStore:
             ).one()
             return row[0], row[1]
 
-    def reserve(self, run: str, owner: str, step: str, attempt: int, tokens: int, settled: bool) -> bool:
+    def reserve(
+        self, run: str, owner: str, step: str, attempt: int, tokens: int, settled: bool
+    ) -> bool:
         with self.transaction(write=True) as session:
             row = self._get(session, run)
             live = row.state == "Running" and row.owner == owner
             if not live and not settled:
                 return False
             params = {"run": run, "step": step, "attempt": attempt, "tokens": tokens}
-            node = session.execute(text("""SELECT started_at,policy FROM workflow_nodes WHERE run_id=:run
-                AND node_id=:step AND attempt=:attempt AND state='Running'"""), params).first()
+            node = session.execute(
+                text("""SELECT started_at,policy FROM workflow_nodes WHERE run_id=:run
+                AND node_id=:step AND attempt=:attempt AND state='Running'"""),
+                params,
+            ).first()
             if node is None:
                 return False
             if not settled:
@@ -498,8 +612,16 @@ class WorkflowStore:
                 if restrictions:
                     self._pause_restricted(session, params, node.policy, blocked, restrictions)
                     return False
-            fits = fits_shared_caps(session, self.scope["author"], self.scope["project"],
-                                   started_at=node.started_at, run=run, node=step, attempt=attempt, tokens=tokens)
+            fits = fits_shared_caps(
+                session,
+                self.scope["author"],
+                self.scope["project"],
+                started_at=node.started_at,
+                run=run,
+                node=step,
+                attempt=attempt,
+                tokens=tokens,
+            )
             if not fits and not settled:
                 raise ModelError("WORKFLOW_SHARED_BUDGET")
             changed = session.execute(
@@ -515,13 +637,17 @@ class WorkflowStore:
         capability = CAPABILITIES.get(step)
         if capability is not None:
             for identifier in (capability.id, *capability.tools):
-                restrictions = denied_by(session, self.scope, identifier, definition=row.definition, run=row.id)
+                restrictions = denied_by(
+                    session, self.scope, identifier, definition=row.definition, run=row.id
+                )
                 if restrictions:
                     return identifier, restrictions
         if step in ("specialist_generate", "specialist_assess"):
             specialist = loads(row.request)["specialist"]
             role_capability = f"agent:{specialist['role']}"
-            restrictions = denied_by(session, self.scope, role_capability, definition=row.definition, run=row.id)
+            restrictions = denied_by(
+                session, self.scope, role_capability, definition=row.definition, run=row.id
+            )
             if restrictions:
                 return role_capability, restrictions
             if ref := specialist.get("agent"):
@@ -530,26 +656,41 @@ class WorkflowStore:
                     return role_capability, ["agent"]
         return "", []
 
-    def _pause_restricted(self, session: Session, params: dict, policy: str,
-                          capability: str, restrictions: _list[str]) -> None:
-        session.execute(text("""UPDATE workflow_nodes SET state='Failed',policy=:policy,
+    def _pause_restricted(
+        self, session: Session, params: dict, policy: str, capability: str, restrictions: _list[str]
+    ) -> None:
+        session.execute(
+            text("""UPDATE workflow_nodes SET state='Failed',policy=:policy,
             error='WORKFLOW_CAPABILITY_RESTRICTED',finished_at=:at
-            WHERE run_id=:run AND node_id=:step AND attempt=:attempt AND state='Running'"""), {
-            **params, "policy": _restricted_policy(loads(policy), restrictions, capability), "at": _now(),
-        })
+            WHERE run_id=:run AND node_id=:step AND attempt=:attempt AND state='Running'"""),
+            {
+                **params,
+                "policy": _restricted_policy(loads(policy), restrictions, capability),
+                "at": _now(),
+            },
+        )
         self._state(session, params["run"], "Paused")
 
-    def authorize_tool(self, run: str, owner: str, step: str, attempt: int, identifier: str, version: int) -> dict:
+    def authorize_tool(
+        self, run: str, owner: str, step: str, attempt: int, identifier: str, version: int
+    ) -> dict:
         capability = CAPABILITIES.get(step)
-        if capability is None or identifier not in capability.tools or TOOLS.get(identifier) != version:
+        if (
+            capability is None
+            or identifier not in capability.tools
+            or TOOLS.get(identifier) != version
+        ):
             raise Forbidden()
         with self.transaction(write=True) as session:
             row = self._get(session, run)
             if row.state != "Running" or row.owner != owner:
                 raise Forbidden()
             params = {"run": run, "step": step, "attempt": attempt}
-            policy = session.scalar(text("""SELECT policy FROM workflow_nodes WHERE run_id=:run
-                AND node_id=:step AND attempt=:attempt AND state='Running'"""), params)
+            policy = session.scalar(
+                text("""SELECT policy FROM workflow_nodes WHERE run_id=:run
+                AND node_id=:step AND attempt=:attempt AND state='Running'"""),
+                params,
+            )
             if policy is None:
                 raise Forbidden()
             blocked, restrictions = self._blocked(session, row, step)
@@ -557,8 +698,13 @@ class WorkflowStore:
                 self._pause_restricted(session, params, policy, blocked, restrictions)
         if restrictions:
             raise Forbidden()
-        return {"decision": "ALLOW", "reason": "REGISTERED_LOCAL_TOOL", "source": "author_session",
-                "projectId": self.scope["project"], "branchId": self.scope["branch"]}
+        return {
+            "decision": "ALLOW",
+            "reason": "REGISTERED_LOCAL_TOOL",
+            "source": "author_session",
+            "projectId": self.scope["project"],
+            "branchId": self.scope["branch"],
+        }
 
     def finish(
         self,
@@ -577,8 +723,11 @@ class WorkflowStore:
                 blocked, restrictions = self._blocked(session, row, step)
                 if restrictions:
                     params = {"run": run, "step": step, "attempt": attempt}
-                    policy = session.scalar(text("""SELECT policy FROM workflow_nodes WHERE run_id=:run
-                        AND node_id=:step AND attempt=:attempt AND state='Running'"""), params)
+                    policy = session.scalar(
+                        text("""SELECT policy FROM workflow_nodes WHERE run_id=:run
+                        AND node_id=:step AND attempt=:attempt AND state='Running'"""),
+                        params,
+                    )
                     if policy is not None:
                         self._pause_restricted(session, params, policy, blocked, restrictions)
                     return False
@@ -633,7 +782,9 @@ class WorkflowExecutor:
     def dispatch_snapshot(self, database: str) -> tuple[str | None, frozenset[str]]:
         with self.model_slot:
             return self.owner, frozenset(
-                run for (url, run), (_, _, check, _) in self._pending.items() if url == database and check()
+                run
+                for (url, run), (_, _, check, _) in self._pending.items()
+                if url == database and check()
             )
 
     def schedule(
@@ -709,14 +860,25 @@ class WorkflowExecutor:
         specialist = is_specialist_plan(plan)
 
         def read_manuscript() -> tuple[str, int]:
-            return saved_manuscript(store.db, store.actor, store.grant, UUID(row.chapter_id),
-                                    request["manuscriptRevision"])
+            return saved_manuscript(
+                store.db,
+                store.actor,
+                store.grant,
+                UUID(row.chapter_id),
+                request["manuscriptRevision"],
+            )
 
         def selected_skill(step_id: str):
-            ref = request.get("styleSkill", request.get("skill")) if step_id == "style" else request.get("skill")
+            ref = (
+                request.get("styleSkill", request.get("skill"))
+                if step_id == "style"
+                else request.get("skill")
+            )
             if ref is None:
                 return None
-            row = SkillRegistry(store.db, store.actor, store.grant).pinned(UUID(ref["id"]), ref["version"])
+            row = SkillRegistry(store.db, store.actor, store.grant).pinned(
+                UUID(ref["id"]), ref["version"]
+            )
             return {key: row[key] for key in ("id", "version", "name", "instruction")}
 
         def execute() -> None:
@@ -743,7 +905,11 @@ class WorkflowExecutor:
                             "reason": reason,
                             "source": "author_session",
                             "capability": step.capability,
-                            **({"capabilityVersion": capability.version} if capability is not None else {}),
+                            **(
+                                {"capabilityVersion": capability.version}
+                                if capability is not None
+                                else {}
+                            ),
                             "projectId": store.scope["project"],
                             "branchId": store.scope["branch"],
                         },
@@ -777,38 +943,65 @@ class WorkflowExecutor:
                             token_limit = request["tokens"]
                             rate = request.get("rateMicros", 0)
                             if rate:
-                                token_limit = min(token_limit, request["costCapMicros"] * 1_000_000 // rate)
+                                token_limit = min(
+                                    token_limit, request["costCapMicros"] * 1_000_000 // rate
+                                )
 
-                            def reserve(tokens: int, settled: bool, step_id=step.id, node_attempt=attempt) -> bool:
-                                return store.reserve(run, owner, step_id, node_attempt, tokens, settled)
+                            def reserve(
+                                tokens: int, settled: bool, step_id=step.id, node_attempt=attempt
+                            ) -> bool:
+                                return store.reserve(
+                                    run, owner, step_id, node_attempt, tokens, settled
+                                )
 
                             guarded = _BudgetGateway(
-                                (reviewer if step.id in ("continuity", "style", "research", "specialist_assess") else None) or gateway,
-                                token_limit - consumed, deadline, reserve, authorized,
+                                (
+                                    reviewer
+                                    if step.id
+                                    in ("continuity", "style", "research", "specialist_assess")
+                                    else None
+                                )
+                                or gateway,
+                                token_limit - consumed,
+                                deadline,
+                                reserve,
+                                authorized,
                             )
                             if capability.execute is None:
                                 raise Forbidden()
 
                             def authorize_tool(
-                                identifier: str, version: int, step_id: str = step.id, node_attempt: int = attempt
+                                identifier: str,
+                                version: int,
+                                step_id: str = step.id,
+                                node_attempt: int = attempt,
                             ) -> dict:
                                 if not authorized():
                                     store.pause_if_owned(run, owner)
                                     raise Forbidden()
                                 if monotonic() >= deadline:
                                     raise ModelError("WORKFLOW_BUDGET")
-                                return store.authorize_tool(run, owner, step_id, node_attempt, identifier, version)
+                                return store.authorize_tool(
+                                    run, owner, step_id, node_attempt, identifier, version
+                                )
 
                             def current_skill(step_id: str = step.id) -> dict[str, Any] | None:
                                 return selected_skill(step_id)
 
-                            result = capability.execute(Invocation(
-                                guarded, fresh, {key: outputs[key] for key in step.dependencies}, request["brief"],
-                                request.get("taskStyle", ""), request.get("quality", "review_all"),
-                                current_skill, review_context,
-                                read_manuscript if analysis_only and not specialist else None,
-                                authorize_tool,
-                            ))
+                            result = capability.execute(
+                                Invocation(
+                                    guarded,
+                                    fresh,
+                                    {key: outputs[key] for key in step.dependencies},
+                                    request["brief"],
+                                    request.get("taskStyle", ""),
+                                    request.get("quality", "review_all"),
+                                    current_skill,
+                                    review_context,
+                                    read_manuscript if analysis_only and not specialist else None,
+                                    authorize_tool,
+                                )
+                            )
                             if analysis_only and capability.model:
                                 if not specialist:
                                     read_manuscript()
@@ -824,26 +1017,52 @@ class WorkflowExecutor:
                                 "SOURCE_CHANGED"
                                 if isinstance(exc, (Conflict, NotFound))
                                 else known_error
-                                if known_error in ("WORKFLOW_BUDGET", "WORKFLOW_SHARED_BUDGET",
-                                                   "MODEL_LOCAL_NOT_INSTALLED", "MODEL_LOCAL_UNREACHABLE",
-                                                   "MODEL_AUTH", "MODEL_RATE_LIMIT", "MODEL_OUTPUT_TRUNCATED",
-                                                   "MODEL_INVALID_RESPONSE", "MODEL_EVIDENCE_MISMATCH",
-                                                   "WORKFLOW_CONTEXT_LIMIT",
-                                                   "CONTINUITY_INPUT_LIMIT",
-                                                   "WORKFLOW_CAPABILITY_RESTRICTED", "WORKFLOW_KNOWLEDGE_PACK_EMPTY")
+                                if known_error
+                                in (
+                                    "WORKFLOW_BUDGET",
+                                    "WORKFLOW_SHARED_BUDGET",
+                                    "MODEL_LOCAL_NOT_INSTALLED",
+                                    "MODEL_LOCAL_UNREACHABLE",
+                                    "MODEL_AUTH",
+                                    "MODEL_RATE_LIMIT",
+                                    "MODEL_OUTPUT_TRUNCATED",
+                                    "MODEL_INVALID_RESPONSE",
+                                    "MODEL_EVIDENCE_MISMATCH",
+                                    "WORKFLOW_CONTEXT_LIMIT",
+                                    "CONTINUITY_INPUT_LIMIT",
+                                    "WORKFLOW_CAPABILITY_RESTRICTED",
+                                    "WORKFLOW_KNOWLEDGE_PACK_EMPTY",
+                                )
                                 else "FORBIDDEN"
                                 if isinstance(exc, Forbidden)
                                 else "NODE_FAILED"
                             )
-                            delay = max(3, exc.retry_after) if isinstance(exc, ModelRateLimited) else 3
-                            retry = (code == "MODEL_RATE_LIMIT" and request.get("retryRateLimit") is True
-                                     and attempt == 1 and delay <= 10 and authorized()
-                                     and deadline - monotonic() > delay)
+                            delay = (
+                                max(3, exc.retry_after) if isinstance(exc, ModelRateLimited) else 3
+                            )
+                            retry = (
+                                code == "MODEL_RATE_LIMIT"
+                                and request.get("retryRateLimit") is True
+                                and attempt == 1
+                                and delay <= 10
+                                and authorized()
+                                and deadline - monotonic() > delay
+                            )
                             live = store.finish(
-                                run, owner, step.id, attempt, error=code,
-                                transition=None if retry else "Paused" if code in (
-                                    "WORKFLOW_SHARED_BUDGET", "WORKFLOW_CAPABILITY_RESTRICTED",
-                                ) else "Failed",
+                                run,
+                                owner,
+                                step.id,
+                                attempt,
+                                error=code,
+                                transition=None
+                                if retry
+                                else "Paused"
+                                if code
+                                in (
+                                    "WORKFLOW_SHARED_BUDGET",
+                                    "WORKFLOW_CAPABILITY_RESTRICTED",
+                                )
+                                else "Failed",
                             )
                             if retry and live:
                                 retry_at = monotonic() + delay
@@ -860,7 +1079,9 @@ class WorkflowExecutor:
                                 continue
                             return
                         terminal = "Completed" if analysis_only and index == len(plan) - 1 else None
-                        if not store.finish(run, owner, step.id, attempt, result, transition=terminal):
+                        if not store.finish(
+                            run, owner, step.id, attempt, result, transition=terminal
+                        ):
                             return
                     outputs[step.id] = result
                     index += 1
@@ -872,13 +1093,20 @@ class WorkflowExecutor:
         self._active.start()
 
 
-def saved_manuscript(db: Database, actor: Principal, grant: Grant, chapter: UUID, revision: int) -> tuple[str, int]:
+def saved_manuscript(
+    db: Database, actor: Principal, grant: Grant, chapter: UUID, revision: int
+) -> tuple[str, int]:
     actor.require(grant)
     if grant.project_id is None or grant.branch_id is None:
         raise Forbidden()
-    reader = Principal(actor.author_id, frozenset({
-        Grant(Command.READ_ORDINARY_CONTENT, grant.project_id, grant.branch_id),
-    }))
+    reader = Principal(
+        actor.author_id,
+        frozenset(
+            {
+                Grant(Command.READ_ORDINARY_CONTENT, grant.project_id, grant.branch_id),
+            }
+        ),
+    )
     try:
         item = OrdinaryStorage(db).find(reader, grant.project_id, grant.branch_id, chapter, None)
     except CorruptContent as exc:
@@ -894,8 +1122,15 @@ def saved_manuscript(db: Database, actor: Principal, grant: Grant, chapter: UUID
 
 
 def chapter_snapshot(
-    db: Database, actor: Principal, scope: Grant, chapter: UUID, version: int, *, for_review: bool = False,
-    transaction: Session | None = None, byte_budget: int = WRITER_CONTEXT_BUDGET,
+    db: Database,
+    actor: Principal,
+    scope: Grant,
+    chapter: UUID,
+    version: int,
+    *,
+    for_review: bool = False,
+    transaction: Session | None = None,
+    byte_budget: int = WRITER_CONTEXT_BUDGET,
     knowledge_pack: tuple[UUID, int] | None = None,
     blueprint: tuple[UUID, int] | None = None,
 ) -> ChapterContext:
@@ -903,33 +1138,77 @@ def chapter_snapshot(
     delegated = Principal(actor.author_id, frozenset({grant}))
     try:
         result = StoryStorage(db).chapter_context(
-            delegated, grant, chapter, version, byte_budget,
-            for_generation=True, for_review=for_review, transaction=transaction,
-            knowledge_pack=knowledge_pack, blueprint=blueprint,
+            delegated,
+            grant,
+            chapter,
+            version,
+            byte_budget,
+            for_generation=True,
+            for_review=for_review,
+            transaction=transaction,
+            knowledge_pack=knowledge_pack,
+            blueprint=blueprint,
         )
     except RequiredContextTooLarge as exc:
         raise ModelError("WORKFLOW_CONTEXT_LIMIT") from exc
-    if knowledge_pack is not None and not any(item["authority"] == "verified_research" for item in result["components"]):
+    if knowledge_pack is not None and not any(
+        item["authority"] == "verified_research" for item in result["components"]
+    ):
         raise ModelError("WORKFLOW_KNOWLEDGE_PACK_EMPTY")
     return result
 
 
 def _require_current_snapshot(
-    db: Database, session: Session, actor: Principal, grant: Grant, chapter: UUID,
-    version: int, checkpoint: dict,
+    db: Database,
+    session: Session,
+    actor: Principal,
+    grant: Grant,
+    chapter: UUID,
+    version: int,
+    checkpoint: dict,
 ) -> ChapterContext:
     byte_budget = checkpoint["manifest"]["byte_budget"]
     pack = checkpoint["manifest"].get("knowledge_pack")
     knowledge_pack = (UUID(pack["id"]), pack["version"]) if pack else None
-    plan_source = next((source for source in checkpoint["components"]
-                        if source["reason"] == "confirmed_blueprint"), None)
-    blueprint = (UUID(plan_source["source_id"]), plan_source["source_version"]) if plan_source else None
+    plan_source = next(
+        (
+            source
+            for source in checkpoint["components"]
+            if source["reason"] == "confirmed_blueprint"
+        ),
+        None,
+    )
+    blueprint = (
+        (UUID(plan_source["source_id"]), plan_source["source_version"]) if plan_source else None
+    )
     try:
-        current = chapter_snapshot(db, actor, grant, chapter, version, transaction=session,
-                                   byte_budget=byte_budget, knowledge_pack=knowledge_pack, blueprint=blueprint)
-        review = chapter_snapshot(db, actor, grant, chapter, version, for_review=True,
-                                  transaction=session, byte_budget=byte_budget,
-                                  knowledge_pack=knowledge_pack, blueprint=blueprint) if "reviewManifest" in checkpoint else None
+        current = chapter_snapshot(
+            db,
+            actor,
+            grant,
+            chapter,
+            version,
+            transaction=session,
+            byte_budget=byte_budget,
+            knowledge_pack=knowledge_pack,
+            blueprint=blueprint,
+        )
+        review = (
+            chapter_snapshot(
+                db,
+                actor,
+                grant,
+                chapter,
+                version,
+                for_review=True,
+                transaction=session,
+                byte_budget=byte_budget,
+                knowledge_pack=knowledge_pack,
+                blueprint=blueprint,
+            )
+            if "reviewManifest" in checkpoint
+            else None
+        )
     except (NotFound, Conflict) as exc:
         if pack is None and blueprint is None:
             raise
@@ -972,5 +1251,7 @@ def accepted_suggestion(
     ).one_or_none()
     if row is None:
         raise NotFound()
-    current = _require_current_snapshot(db, session, actor, grant, chapter, version, loads(row.context))
+    current = _require_current_snapshot(
+        db, session, actor, grant, chapter, version, loads(row.context)
+    )
     return loads(row.suggestion), current

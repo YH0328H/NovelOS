@@ -16,9 +16,7 @@
   --glass-bg-hover: rgba(255, 255, 255, 0.095);
   --glass-border: rgba(255, 255, 255, 0.1);
   --glass-border-strong: rgba(255, 255, 255, 0.18);
-  --glass-shadow:
-    0 20px 48px -16px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 20px 48px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
 
   /* Single Accent + Semantic Status Colors Only */
   --accent: #22d3ee;
@@ -32,10 +30,11 @@
   /* Silver-White & Cool Gray Ink */
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-muted: #7c8fa6;
 
   /* Typography */
-  --font-sans: 'Inter', 'Geist', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans SC', system-ui, sans-serif;
+  --font-sans:
+    'Inter', 'Geist', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans SC', system-ui, sans-serif;
   --font-mono: 'Geist Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
   /* Spacing & Radii */
@@ -94,7 +93,9 @@ textarea {
 a {
   color: var(--accent);
   text-underline-offset: 3px;
-  transition: color var(--fade), opacity var(--fade);
+  transition:
+    color var(--fade),
+    opacity var(--fade);
 }
 
 a:hover {
@@ -182,7 +183,10 @@ a:hover {
   backdrop-filter: blur(24px);
   border-right: 1px solid var(--glass-border);
   padding: var(--sp-3) var(--sp-2);
-  transition: opacity var(--fade), transform var(--fade), width var(--fade);
+  transition:
+    opacity var(--fade),
+    transform var(--fade),
+    width var(--fade);
   overflow: hidden;
   z-index: 25;
 }
@@ -251,7 +255,9 @@ a:hover {
   border: 1px solid var(--glass-border);
   color: var(--accent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  transition: border-color var(--fade), background var(--fade);
+  transition:
+    border-color var(--fade),
+    background var(--fade);
 }
 
 .brand-link:hover .brand-mark {
@@ -291,7 +297,10 @@ a:hover {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background var(--fade), color var(--fade), border-color var(--fade);
+  transition:
+    background var(--fade),
+    color var(--fade),
+    border-color var(--fade);
 }
 
 .sidebar-toggle-btn:hover,
@@ -351,7 +360,10 @@ a:hover {
   text-decoration: none;
   font-size: 13px;
   border: 1px solid transparent;
-  transition: background var(--fade), color var(--fade), border-color var(--fade);
+  transition:
+    background var(--fade),
+    color var(--fade),
+    border-color var(--fade);
 }
 
 .app-shell.is-sidebar-collapsed .nav-item {
@@ -378,7 +390,9 @@ a:hover {
   flex: none;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.2);
-  transition: background var(--fade), box-shadow var(--fade);
+  transition:
+    background var(--fade),
+    box-shadow var(--fade);
 }
 
 .nav-item.active .nav-marker {
@@ -496,7 +510,10 @@ a:hover {
   font-size: 12px;
   text-decoration: none;
   cursor: pointer;
-  transition: background var(--fade), border-color var(--fade), color var(--fade);
+  transition:
+    background var(--fade),
+    border-color var(--fade),
+    color var(--fade);
 }
 
 .topbar-cmdk-btn:hover,
@@ -658,7 +675,10 @@ a:hover {
   fill: none;
   stroke: rgba(255, 255, 255, 0.09);
   stroke-width: 1;
-  transition: stroke var(--fade), stroke-opacity var(--fade), stroke-width var(--fade);
+  transition:
+    stroke var(--fade),
+    stroke-opacity var(--fade),
+    stroke-width var(--fade);
 }
 
 .neural-link.is-relation {
@@ -712,11 +732,16 @@ a:hover {
   transform-box: fill-box;
   transform-origin: center;
   animation: node-breathe 5.6s ease-in-out infinite;
-  transition: fill var(--fade), opacity var(--fade);
+  transition:
+    fill var(--fade),
+    opacity var(--fade);
 }
 
 .neural-node-body {
-  transition: fill var(--fade), stroke var(--fade), stroke-width var(--fade);
+  transition:
+    fill var(--fade),
+    stroke var(--fade),
+    stroke-width var(--fade);
 }
 
 .neural-node-label {
@@ -726,7 +751,9 @@ a:hover {
   font-weight: 500;
   text-anchor: middle;
   pointer-events: none;
-  transition: fill var(--fade), opacity var(--fade);
+  transition:
+    fill var(--fade),
+    opacity var(--fade);
 }
 
 .neural-node.is-orbit-0 .neural-node-label {
@@ -820,7 +847,10 @@ a:hover {
   font-size: 12px !important;
   text-decoration: none;
   cursor: pointer;
-  transition: background var(--fade), border-color var(--fade), color var(--fade);
+  transition:
+    background var(--fade),
+    border-color var(--fade),
+    color var(--fade);
 }
 
 .glass-btn:hover,
@@ -876,7 +906,9 @@ a:hover {
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
   overflow-y: auto;
-  transition: opacity var(--fade), transform var(--fade);
+  transition:
+    opacity var(--fade),
+    transform var(--fade);
 }
 
 .neural-inspector-head {
@@ -913,7 +945,9 @@ a:hover {
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
-  transition: background var(--fade), border-color var(--fade);
+  transition:
+    background var(--fade),
+    border-color var(--fade);
 }
 
 .neural-inspector-cta:hover {
@@ -962,7 +996,9 @@ a:hover {
   cursor: pointer;
   width: 100%;
   text-align: left;
-  transition: background var(--fade), border-color var(--fade);
+  transition:
+    background var(--fade),
+    border-color var(--fade);
 }
 
 .neural-inspector-link:hover {
@@ -1010,7 +1046,9 @@ a:hover {
   text-decoration: none;
   font-size: 13px;
   cursor: pointer;
-  transition: background var(--fade), border-color var(--fade);
+  transition:
+    background var(--fade),
+    border-color var(--fade);
 }
 
 .neural-list-item:hover {
@@ -1157,7 +1195,10 @@ a:hover {
   background: var(--glass-bg);
   font-size: 13.5px;
   line-height: 20px;
-  transition: background var(--fade), border-color var(--fade), color var(--fade);
+  transition:
+    background var(--fade),
+    border-color var(--fade),
+    color var(--fade);
 }
 
 .creative-workspace :is(input, select, textarea) {
@@ -1886,7 +1927,9 @@ a:hover {
   cursor: pointer;
   color: var(--text-secondary);
   font-size: 13.5px;
-  transition: background var(--fade), color var(--fade);
+  transition:
+    background var(--fade),
+    color var(--fade);
 }
 
 .cmdk-option.is-active {
@@ -2001,7 +2044,6 @@ a:hover {
     transition-duration: 0.01ms !important;
   }
 }
-
 
 /* ==========================================================================
    Unified Glassmorphic Sub-Workspace Shell (All 19 Pages Consistent)

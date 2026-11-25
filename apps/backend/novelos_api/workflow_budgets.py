@@ -38,29 +38,50 @@ def _today() -> str:
 def _settings(db: Session, author: str, project: str):
     if not db.scalar(text("SELECT 1 FROM sqlite_master WHERE name='workflow_budgets'")):
         return {}
-    rows = db.execute(text("""SELECT project_key,version,daily_tokens FROM workflow_budgets
-        WHERE author_id=:author AND project_key IN ('',:project)"""), {"author": author, "project": project})
+    rows = db.execute(
+        text("""SELECT project_key,version,daily_tokens FROM workflow_budgets
+        WHERE author_id=:author AND project_key IN ('',:project)"""),
+        {"author": author, "project": project},
+    )
     return {row.project_key: (row.version, row.daily_tokens) for row in rows}
 
 
 def _usage(db: Session, author: str, day: str, project: str, *, exclude=None) -> tuple[int, int]:
-    row = db.execute(text("""SELECT coalesce(sum(n.tokens),0),
+    row = db.execute(
+        text("""SELECT coalesce(sum(n.tokens),0),
         coalesce(sum(CASE WHEN w.project_id=:project THEN n.tokens ELSE 0 END),0)
         FROM workflow_runs w JOIN workflow_nodes n ON n.run_id=w.id
         WHERE w.author_id=:author AND n.started_at>=:day AND n.started_at<:day||'Z'
         AND (:run IS NULL OR (n.run_id,n.node_id,n.attempt)<>(:run,:node,:attempt))"""),
-        {"author": author, "day": day, "project": project, **dict(zip(("run", "node", "attempt"), exclude or (None, None, None), strict=True))}).one()
+        {
+            "author": author,
+            "day": day,
+            "project": project,
+            **dict(zip(("run", "node", "attempt"), exclude or (None, None, None), strict=True)),
+        },
+    ).one()
     direct = (0, 0)
     if db.scalar(text("SELECT 1 FROM sqlite_master WHERE name='direct_model_usage'")):
-        direct = db.execute(text("""SELECT coalesce(sum(tokens),0),
+        direct = db.execute(
+            text("""SELECT coalesce(sum(tokens),0),
             coalesce(sum(CASE WHEN project_id=:project THEN tokens ELSE 0 END),0)
             FROM direct_model_usage WHERE author_id=:author AND day=:day"""),
-            {"author": author, "day": day, "project": project}).one()
+            {"author": author, "day": day, "project": project},
+        ).one()
     return row[0] + direct[0], row[1] + direct[1]
 
 
-def fits_shared_caps(db: Session, author: str, project: str, *, started_at: str,
-                     run: str, node: str, attempt: int, tokens: int) -> bool:
+def fits_shared_caps(
+    db: Session,
+    author: str,
+    project: str,
+    *,
+    started_at: str,
+    run: str,
+    node: str,
+    attempt: int,
+    tokens: int,
+) -> bool:
     return _fits(db, author, project, started_at[:10], tokens, exclude=(run, node, attempt))
 
 
@@ -79,10 +100,20 @@ def _fits(db: Session, author: str, project: str, day: str, tokens: int, *, excl
 class DirectBudgetGateway(ModelGateway):
     """Meter direct calls; record operational metadata only for public previews."""
 
-    def __init__(self, gateway: ModelGateway, db: Database, author: UUID,
-                 project: UUID, branch: UUID, *, kind: str | None = None,
-                 capability: str | None = None, agent_ref: tuple[UUID, int] | None = None,
-                 authorized: Callable[[], bool], review: bool = False) -> None:
+    def __init__(
+        self,
+        gateway: ModelGateway,
+        db: Database,
+        author: UUID,
+        project: UUID,
+        branch: UUID,
+        *,
+        kind: str | None = None,
+        capability: str | None = None,
+        agent_ref: tuple[UUID, int] | None = None,
+        authorized: Callable[[], bool],
+        review: bool = False,
+    ) -> None:
         self.gateway = gateway
         self.url = db.engine.url.render_as_string(hide_password=False)
         self.author, self.project, self.branch = map(str, (author, project, branch))
@@ -105,50 +136,82 @@ class DirectBudgetGateway(ModelGateway):
         at, estimated = datetime.now(UTC).isoformat(), reservation_tokens(request)
         day = at[:10]
         scope = {"author": self.author, "project": self.project, "branch": self.branch, "day": day}
-        call = {**scope, "id": str(uuid4()), "kind": self.kind, "at": at, "tokens": estimated} if self.kind else None
+        call = (
+            {**scope, "id": str(uuid4()), "kind": self.kind, "at": at, "tokens": estimated}
+            if self.kind
+            else None
+        )
         try:
             with db.session() as session, session.begin():
                 session.execute(text("BEGIN IMMEDIATE"))
                 if not self.authorized():
                     raise ModelError("MODEL_AUTHORIZATION_CHANGED")
-                if session.scalar(text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
-                    WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""), scope) is None:
+                if (
+                    session.scalar(
+                        text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
+                    WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""),
+                        scope,
+                    )
+                    is None
+                ):
                     raise ModelError("MODEL_UNAVAILABLE")
                 if self.agent_ref is not None:
                     agent, revision = self.agent_ref
-                    current = session.execute(text("""SELECT version,enabled,role FROM agent_definitions
+                    current = session.execute(
+                        text("""SELECT version,enabled,role FROM agent_definitions
                         WHERE author_id=:author AND project_id=:project AND branch_id=:branch AND id=:agent
-                        ORDER BY version DESC LIMIT 1"""), {**scope, "agent": str(agent)}).first()
-                    if current is None or not current.enabled or current.version != revision or (
-                        f"agent:{current.role}" != self.capability
+                        ORDER BY version DESC LIMIT 1"""),
+                        {**scope, "agent": str(agent)},
+                    ).first()
+                    if (
+                        current is None
+                        or not current.enabled
+                        or current.version != revision
+                        or (f"agent:{current.role}" != self.capability)
                     ):
                         raise ModelError("AGENT_DEFINITION_CHANGED")
                 if self._restricted(session, scope):
                     raise ModelError("WORKFLOW_CAPABILITY_RESTRICTED")
                 if not _fits(session, self.author, self.project, day, estimated):
                     raise ModelError("MODEL_SHARED_BUDGET")
-                session.execute(text("""INSERT INTO direct_model_usage(author_id,project_id,day,tokens)
+                session.execute(
+                    text("""INSERT INTO direct_model_usage(author_id,project_id,day,tokens)
                     VALUES(:author,:project,:day,:tokens) ON CONFLICT(author_id,day,project_id)
-                    DO UPDATE SET tokens=tokens+excluded.tokens"""), {**scope, "tokens": estimated})
+                    DO UPDATE SET tokens=tokens+excluded.tokens"""),
+                    {**scope, "tokens": estimated},
+                )
                 if call is not None:
                     preview = active_preview.get()
-                    if preview is not None and preview[:4] == (self.url, self.author, self.project, self.branch):
-                        session.execute(text("""INSERT INTO public_model_calls
+                    if preview is not None and preview[:4] == (
+                        self.url,
+                        self.author,
+                        self.project,
+                        self.branch,
+                    ):
+                        session.execute(
+                            text("""INSERT INTO public_model_calls
                             (id,author_id,project_id,branch_id,kind,started_at,status,tokens,preview_id)
                             VALUES(:id,:author,:project,:branch,:kind,:at,'Pending',:tokens,:preview)"""),
-                            {**call, "preview": preview[4]})
+                            {**call, "preview": preview[4]},
+                        )
                     else:
-                        session.execute(text("""INSERT INTO public_model_calls
+                        session.execute(
+                            text("""INSERT INTO public_model_calls
                             (id,author_id,project_id,branch_id,kind,started_at,status,tokens)
-                            VALUES(:id,:author,:project,:branch,:kind,:at,'Pending',:tokens)"""), call)
+                            VALUES(:id,:author,:project,:branch,:kind,:at,'Pending',:tokens)"""),
+                            call,
+                        )
             started = monotonic()
             try:
                 raw, trace = self.gateway.generate(request)
             except Exception:
                 if call is not None:
                     with db.session() as session, session.begin():
-                        session.execute(text("""UPDATE public_model_calls SET status='Failed',elapsed_ms=:elapsed
-                            WHERE id=:id"""), {**call, "elapsed": int((monotonic() - started) * 1000)})
+                        session.execute(
+                            text("""UPDATE public_model_calls SET status='Failed',elapsed_ms=:elapsed
+                            WHERE id=:id"""),
+                            {**call, "elapsed": int((monotonic() - started) * 1000)},
+                        )
                 raise
             if trace.input_tokens is not None and trace.output_tokens is not None:
                 measured = True
@@ -157,19 +220,35 @@ class DirectBudgetGateway(ModelGateway):
                 measured = False
                 tokens = estimated
             restricted = False
-            if measured or call is not None or self.capability is not None or self.agent_ref is not None:
+            if (
+                measured
+                or call is not None
+                or self.capability is not None
+                or self.agent_ref is not None
+            ):
                 with db.session() as session, session.begin():
                     session.execute(text("BEGIN IMMEDIATE"))
                     if measured:
-                        session.execute(text("""UPDATE direct_model_usage SET tokens=tokens+:delta
+                        session.execute(
+                            text("""UPDATE direct_model_usage SET tokens=tokens+:delta
                             WHERE author_id=:author AND day=:day AND project_id=:project"""),
-                            {**scope, "delta": tokens - estimated})
+                            {**scope, "delta": tokens - estimated},
+                        )
                     if call is not None:
-                        session.execute(text("""UPDATE public_model_calls SET status='Succeeded',tokens=:tokens,
+                        session.execute(
+                            text("""UPDATE public_model_calls SET status='Succeeded',tokens=:tokens,
                             provider=:provider,model=:model,input_tokens=:input,output_tokens=:output,
-                            elapsed_ms=:elapsed WHERE id=:id"""), {**call, "tokens": tokens,
-                            "provider": trace.provider, "model": trace.model, "input": trace.input_tokens,
-                            "output": trace.output_tokens, "elapsed": trace.elapsed_ms})
+                            elapsed_ms=:elapsed WHERE id=:id"""),
+                            {
+                                **call,
+                                "tokens": tokens,
+                                "provider": trace.provider,
+                                "model": trace.model,
+                                "input": trace.input_tokens,
+                                "output": trace.output_tokens,
+                                "elapsed": trace.elapsed_ms,
+                            },
+                        )
                     restricted = self._restricted(session, scope)
             if restricted:
                 raise ModelError("WORKFLOW_CAPABILITY_RESTRICTED")
@@ -186,14 +265,18 @@ class WorkflowBudgets:
         self.project = str(grant.project_id) if grant.project_id else ""
 
     def _guard(self, session: Session, *, write: bool) -> None:
-        allowed = (Command.WRITE_PROJECT_BUDGET if write else Command.READ_PROJECT_BUDGET) if self.project else (
-            Command.WRITE_GLOBAL_BUDGET if write else Command.READ_GLOBAL_BUDGET
+        allowed = (
+            (Command.WRITE_PROJECT_BUDGET if write else Command.READ_PROJECT_BUDGET)
+            if self.project
+            else (Command.WRITE_GLOBAL_BUDGET if write else Command.READ_GLOBAL_BUDGET)
         )
         if self.grant.command is not allowed:
             raise Forbidden()
         if self.project:
-            archived = session.scalar(text("SELECT archived FROM projects WHERE author_id=:author AND id=:project"),
-                                      {"author": self.author, "project": self.project})
+            archived = session.scalar(
+                text("SELECT archived FROM projects WHERE author_id=:author AND id=:project"),
+                {"author": self.author, "project": self.project},
+            )
             if archived is None:
                 raise NotFound()
             if write and archived:
@@ -203,7 +286,12 @@ class WorkflowBudgets:
         version, cap = _settings(session, self.author, self.project).get(self.project, (0, None))
         day = _today()
         usage = _usage(session, self.author, day, self.project)
-        return {"version": version, "dailyTokens": cap, "usedToday": usage[bool(self.project)], "dayUtc": day}
+        return {
+            "version": version,
+            "dailyTokens": cap,
+            "usedToday": usage[bool(self.project)],
+            "dayUtc": day,
+        }
 
     def read(self) -> dict:
         with self.db.session() as session:
@@ -215,12 +303,21 @@ class WorkflowBudgets:
         with self.db.session() as session, session.begin():
             session.execute(text("BEGIN IMMEDIATE"))
             self._guard(session, write=True)
-            version, prior = _settings(session, self.author, self.project).get(self.project, (0, None))
+            version, prior = _settings(session, self.author, self.project).get(
+                self.project, (0, None)
+            )
             if version == expected + 1 and prior == cap:
                 return self._view(session)
             if version != expected:
                 raise Conflict()
-            session.execute(text("""INSERT INTO workflow_budgets VALUES(:author,:project,:version,:cap)
+            session.execute(
+                text("""INSERT INTO workflow_budgets VALUES(:author,:project,:version,:cap)
                 ON CONFLICT(author_id,project_key) DO UPDATE SET version=excluded.version,daily_tokens=excluded.daily_tokens"""),
-                {"author": self.author, "project": self.project, "version": version + 1, "cap": cap})
+                {
+                    "author": self.author,
+                    "project": self.project,
+                    "version": version + 1,
+                    "cap": cap,
+                },
+            )
             return self._view(session)

@@ -37,9 +37,17 @@ def _retry_after(value: str | None) -> float:
 class RemoteProvider:
     name = "chat-completions"
 
-    def __init__(self, base_url: str, key: str, model: str, allow_work: bool, *,
-                 token_limit_field: str = "max_completion_tokens", json_mode: bool = True,
-                 review_model: str | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        key: str,
+        model: str,
+        allow_work: bool,
+        *,
+        token_limit_field: str = "max_completion_tokens",
+        json_mode: bool = True,
+        review_model: str | None = None,
+    ) -> None:
         if (
             not isinstance(base_url, str)
             or not re.fullmatch(r"[!-~]{1,512}", base_url)
@@ -47,8 +55,13 @@ class RemoteProvider:
             or not re.fullmatch(r"[!-~]{1,2048}", key)
             or not isinstance(model, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", model)
-            or (review_model is not None and (not isinstance(review_model, str)
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", review_model)))
+            or (
+                review_model is not None
+                and (
+                    not isinstance(review_model, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", review_model)
+                )
+            )
             or type(allow_work) is not bool
             or token_limit_field not in ("max_completion_tokens", "max_tokens")
             or type(json_mode) is not bool
@@ -78,8 +91,14 @@ class RemoteProvider:
 
     def settings(self) -> dict:
         return {
-            "baseUrl": self.base_url, "model": self.model, "allowWork": self.allow_work,
-            **({"tokenLimitField": self.token_limit_field} if self.token_limit_field != "max_completion_tokens" else {}),
+            "baseUrl": self.base_url,
+            "model": self.model,
+            "allowWork": self.allow_work,
+            **(
+                {"tokenLimitField": self.token_limit_field}
+                if self.token_limit_field != "max_completion_tokens"
+                else {}
+            ),
             **({"jsonMode": False} if not self.json_mode else {}),
             **({"reviewModel": self.review_model} if self.review_model is not None else {}),
         }
@@ -87,8 +106,14 @@ class RemoteProvider:
     def reviewer(self) -> "RemoteProvider":
         if self.review_model is None or self.review_model == self.model:
             return self
-        return RemoteProvider(self.base_url, self._key, self.review_model, self.allow_work,
-                              token_limit_field=self.token_limit_field, json_mode=self.json_mode)
+        return RemoteProvider(
+            self.base_url,
+            self._key,
+            self.review_model,
+            self.allow_work,
+            token_limit_field=self.token_limit_field,
+            json_mode=self.json_mode,
+        )
 
     def generate(self, request: GenerationRequest) -> ProviderOutput:
         payload = json.dumps(

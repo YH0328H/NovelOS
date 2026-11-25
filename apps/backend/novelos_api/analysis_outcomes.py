@@ -37,9 +37,11 @@ class AnalysisOutcomes:
     def _guard(self, db: Session, command: Command) -> None:
         if self.grant.command is not command:
             raise Forbidden()
-        archived = db.scalar(text("""SELECT p.archived FROM projects p JOIN branches b
+        archived = db.scalar(
+            text("""SELECT p.archived FROM projects p JOIN branches b
             ON p.id=b.project_id WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""),
-            self.scope)
+            self.scope,
+        )
         if archived is None:
             raise NotFound()
         if archived and command is Command.SAVE_ANALYSIS:
@@ -47,8 +49,15 @@ class AnalysisOutcomes:
 
     @staticmethod
     def _read(db: Session, args: dict):
-        return db.execute(text(f"""SELECT id,target_id,target_version,payload,saved_at
-            FROM analysis_outcomes WHERE {_SCOPE} AND id=:id"""), args).mappings().first()
+        return (
+            db.execute(
+                text(f"""SELECT id,target_id,target_version,payload,saved_at
+            FROM analysis_outcomes WHERE {_SCOPE} AND id=:id"""),
+                args,
+            )
+            .mappings()
+            .first()
+        )
 
     @staticmethod
     def _view(row) -> dict:
@@ -57,10 +66,12 @@ class AnalysisOutcomes:
     def _insert(self, db: Session, args: dict, report: dict) -> dict:
         payload = dumps(report, default=str, ensure_ascii=False)
         saved = datetime.now(UTC).isoformat()
-        db.execute(text("""INSERT INTO analysis_outcomes
+        db.execute(
+            text("""INSERT INTO analysis_outcomes
             (author_id,project_id,branch_id,id,target_id,target_version,payload,saved_at)
             VALUES (:author,:project,:branch,:id,:target,:version,:payload,:saved)"""),
-            {**args, "payload": payload, "saved": saved})
+            {**args, "payload": payload, "saved": saved},
+        )
         return {"id": args["id"], "savedAt": saved, "report": loads(payload)}
 
     def read(self, report: UUID) -> dict:
@@ -74,16 +85,33 @@ class AnalysisOutcomes:
     def list(self, after: UUID | None) -> list[dict]:
         with self.database.session() as db:
             self._guard(db, Command.READ_ANALYSIS)
-            rows = db.execute(text(f"""SELECT id,target_id,target_version,saved_at,
+            rows = db.execute(
+                text(f"""SELECT id,target_id,target_version,saved_at,
                 json_extract(payload,'$.summary') AS summary FROM analysis_outcomes
                 WHERE {_SCOPE} AND id>:after ORDER BY id LIMIT 20"""),
-                {**self.scope, "after": str(after) if after else ""}).mappings()
-            return [{"id": row["id"], "targetId": row["target_id"],
-                     "targetVersion": row["target_version"], "savedAt": row["saved_at"],
-                     "summary": row["summary"]} for row in rows]
+                {**self.scope, "after": str(after) if after else ""},
+            ).mappings()
+            return [
+                {
+                    "id": row["id"],
+                    "targetId": row["target_id"],
+                    "targetVersion": row["target_version"],
+                    "savedAt": row["saved_at"],
+                    "summary": row["summary"],
+                }
+                for row in rows
+            ]
 
-    def save(self, jobs: PreviewJobs, lease: UUID, job: UUID, target: UUID, version: int,
-             *, definition: tuple[UUID, int] | None = None) -> dict:
+    def save(
+        self,
+        jobs: PreviewJobs,
+        lease: UUID,
+        job: UUID,
+        target: UUID,
+        version: int,
+        *,
+        definition: tuple[UUID, int] | None = None,
+    ) -> dict:
         project, branch = self.grant.project_id, self.grant.branch_id
         assert project is not None and branch is not None
         suffix = f":{definition[0]}:{definition[1]}" if definition is not None else ""
@@ -114,23 +142,38 @@ class AnalysisOutcomes:
         with self.database.session() as db, db.begin():
             db.execute(text("BEGIN IMMEDIATE"))
             self._guard(db, Command.SAVE_ANALYSIS)
-            task = db.execute(text(f"""SELECT definition,state,chapter_id,chapter_version,request
-                FROM workflow_runs WHERE {_SCOPE} AND id=:id"""), args).mappings().first()
+            task = (
+                db.execute(
+                    text(f"""SELECT definition,state,chapter_id,chapter_version,request
+                FROM workflow_runs WHERE {_SCOPE} AND id=:id"""),
+                    args,
+                )
+                .mappings()
+                .first()
+            )
             if task is None:
                 raise NotFound()
-            if (task.state != "Completed"
-                    or loads(task.request).get("specialist", {}).get("role") != "impact"):
+            if (
+                task.state != "Completed"
+                or loads(task.request).get("specialist", {}).get("role") != "impact"
+            ):
                 raise Conflict()
             plan, _ = resolve_plan(db, self.scope, task.definition)
             if not is_specialist_plan(plan):
                 raise Conflict()
-            output = db.scalar(text("""SELECT output FROM workflow_nodes
+            output = db.scalar(
+                text("""SELECT output FROM workflow_nodes
                 WHERE run_id=:id AND node_id=:node AND state='Succeeded'
-                ORDER BY attempt DESC LIMIT 1"""), {**args, "node": plan[-1].id})
+                ORDER BY attempt DESC LIMIT 1"""),
+                {**args, "node": plan[-1].id},
+            )
             report = loads(output).get("specialist") if output else None
-            if (not isinstance(report, dict) or report.get("role") != "impact"
-                    or (report.get("targetId"), report.get("targetVersion"))
-                    != (task.chapter_id, task.chapter_version)):
+            if (
+                not isinstance(report, dict)
+                or report.get("role") != "impact"
+                or (report.get("targetId"), report.get("targetVersion"))
+                != (task.chapter_id, task.chapter_version)
+            ):
                 raise Conflict()
             prior = self._read(db, args)
             if prior is not None:
@@ -138,5 +181,6 @@ class AnalysisOutcomes:
                 if existing["report"] != report:
                     raise Conflict()
                 return existing
-            return self._insert(db, {**args, "target": task.chapter_id,
-                                     "version": task.chapter_version}, report)
+            return self._insert(
+                db, {**args, "target": task.chapter_id, "version": task.chapter_version}, report
+            )

@@ -5,6 +5,7 @@ from pathlib import Path
 from sqlite3 import connect
 from threading import Event
 from time import monotonic, sleep
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -26,14 +27,31 @@ from novelos_api.workflows import WorkflowExecutor, WorkflowStore
 
 
 def test_local_citation_tool_resolves_repeated_quotes_against_selected_sources_only():
-    tool = ResearchEvidenceTool({"manifest": {}, "components": [
-        {"authority": "draft", "content": {"excerpt": "Not verified"}},
-        {"authority": "verified_research", "source_version": 2, "content": {"excerpt": "The harbor closes."}},
-    ]}, "\U0001f30a\r\nHarbor. Harbor.")
-    claim = {"source": 0, "draft_quote": "Harbor", "evidence_quote": "closes", "detail": "Discrepancy"}
+    tool = ResearchEvidenceTool(
+        {
+            "manifest": {},
+            "components": [
+                {"authority": "draft", "content": {"excerpt": "Not verified"}},
+                {
+                    "authority": "verified_research",
+                    "source_version": 2,
+                    "content": {"excerpt": "The harbor closes."},
+                },
+            ],
+        },
+        "\U0001f30a\r\nHarbor. Harbor.",
+    )
+    claim = {
+        "source": 0,
+        "draft_quote": "Harbor",
+        "evidence_quote": "closes",
+        "detail": "Discrepancy",
+    }
     issues, receipt = tool.locate([claim, claim])
-    assert issues[0]["locations"] == {"draft": {"start": 4, "end": 10, "occurrences": 2},
-                                      "evidence": {"start": 11, "end": 17, "occurrences": 1}}
+    assert issues[0]["locations"] == {
+        "draft": {"start": 4, "end": 10, "occurrences": 2},
+        "evidence": {"start": 11, "end": 17, "occurrences": 1},
+    }
     assert issues[0]["source"] == {"authority": "verified_research", "source_version": 2}
     assert (receipt["sourceCount"], receipt["checkedClaims"], receipt["matchedClaims"]) == (1, 2, 1)
     with pytest.raises(ValueError):
@@ -59,9 +77,21 @@ def test_scheduler_orders_waiting_work_by_priority_then_arrival():
         if len(order) == 4:
             finished.set()
 
-    for label, priority in (("low", "low"), ("first", "high"), ("normal", "normal"), ("second", "high")):
+    for label, priority in (
+        ("low", "low"),
+        ("first", "high"),
+        ("normal", "normal"),
+        ("second", "high"),
+    ):
+
+        def _run(target: str = label) -> None:
+            launch(target)
+
         assert not executor.schedule(
-            ("workspace", label), lambda label=label: launch(label), lambda: True, busy.is_set,
+            ("workspace", label),
+            _run,
+            lambda: True,
+            busy.is_set,
             priority=priority,
         )
     assert order == []
@@ -94,8 +124,15 @@ def test_author_can_raise_exhausted_task_budget(tmp_path: Path, monkeypatch):
     viewer, _ = sessions.issue("viewer", None, can_write=False)
 
     def call(op, *, readonly=False, **request):
-        return _request(sessions, {"op": "workspace", "window": "viewer" if readonly else "main",
-                                   "credential": viewer if readonly else token, "request": {"op": op, **request}})
+        return _request(
+            sessions,
+            {
+                "op": "workspace",
+                "window": "viewer" if readonly else "main",
+                "credential": viewer if readonly else token,
+                "request": {"op": op, **request},
+            },
+        )
 
     def wait_for(scope, run, state):
         until = monotonic() + 4
@@ -109,27 +146,75 @@ def test_author_can_raise_exhausted_task_budget(tmp_path: Path, monkeypatch):
     try:
         project = call("project.create", name="Budget", commandId=str(uuid4()))["data"]
         scope = {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
-        chapter = call("story.save", **scope, id=None, expected=0, commandId=str(uuid4()), draft={
-            "kind": "chapter", "title": "Budget", "notes": "", "order": 1, "references": {},
-        })["data"]
-        start = {**scope, "id": chapter["id"], "version": 1, "commandId": str(uuid4()),
-                 "brief": "Write a draft", "tokens": 8192, "seconds": 30, "quality": "no_findings",
-                 "costCapMicros": 50000, "rateMicros": 1000000}
+        chapter = call(
+            "story.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "chapter",
+                "title": "Budget",
+                "notes": "",
+                "order": 1,
+                "references": {},
+            },
+        )["data"]
+        start = {
+            **scope,
+            "id": chapter["id"],
+            "version": 1,
+            "commandId": str(uuid4()),
+            "brief": "Write a draft",
+            "tokens": 8192,
+            "seconds": 30,
+            "quality": "no_findings",
+            "costCapMicros": 50000,
+            "rateMicros": 1000000,
+        }
         run = call("workflow.start", **start)["data"]["id"]
         failed = wait_for(scope, run, "Failed")
-        assert failed["budgetTokensUsed"] == 9015 and failed["attempts"][-1]["error"] == "WORKFLOW_BUDGET"
-        retry = {**scope, "runId": run, "action": "retry", "commandId": str(uuid4()),
-                 "budget": {"tokens": 32768, "seconds": 30}}
+        assert (
+            failed["budgetTokensUsed"] == 9015
+            and failed["attempts"][-1]["error"] == "WORKFLOW_BUDGET"
+        )
+        retry = {
+            **scope,
+            "runId": run,
+            "action": "retry",
+            "commandId": str(uuid4()),
+            "budget": {"tokens": 32768, "seconds": 30},
+        }
         assert call("workflow.control", readonly=True, **retry)["error"] == "FORBIDDEN"
-        assert call("workflow.control", **(retry | {"budget": {"tokens": 8192, "seconds": 30}}))["error"] == "INVALID_REQUEST"
+        assert (
+            call("workflow.control", **(retry | {"budget": {"tokens": 8192, "seconds": 30}}))[
+                "error"
+            ]
+            == "INVALID_REQUEST"
+        )
         assert call("workflow.control", **retry)["ok"]
         detail = wait_for(scope, run, "Reviewing")
         assert call("workflow.control", **retry)["data"]["state"] == "Reviewing"
-        assert call("workflow.control", **(retry | {"budget": {"tokens": 32768, "seconds": 31}}))["error"] == "CONFLICT"
+        assert (
+            call("workflow.control", **(retry | {"budget": {"tokens": 32768, "seconds": 31}}))[
+                "error"
+            ]
+            == "CONFLICT"
+        )
         assert call("workflow.start", **start)["data"]["state"] == "Reviewing"
-        assert detail["request"] == {key: start[key] for key in (
-            "brief", "quality", "costCapMicros", "rateMicros",
-        )} | retry["budget"]
+        assert (
+            detail["request"]
+            == {
+                key: start[key]
+                for key in (
+                    "brief",
+                    "quality",
+                    "costCapMicros",
+                    "rateMicros",
+                )
+            }
+            | retry["budget"]
+        )
         assert detail["budgetTokensUsed"] == 9115
         assert [node["node_id"] for node in detail["attempts"]].count("context") == 1
         assert calls == [("text",), ("text",), ("findings",)]
@@ -137,12 +222,21 @@ def test_author_can_raise_exhausted_task_budget(tmp_path: Path, monkeypatch):
         sessions.close()
 
 
-@pytest.mark.parametrize(("level", "limits", "delay", "state", "count"), [
-    ("L2", 1, 0, "Failed", 1), ("L3", 1, 0, "Failed", 1), ("L4", 1, 0, "Reviewing", 2),
-    ("L4", 2, 0, "Failed", 2), ("L4", 1, 60, "Failed", 1),
-    ("L4", 1, 9, "Cancelled", 1), ("L4", 1, 9, "Paused", 1),
-])
-def test_chapter_autonomy_and_rate_limit_recovery(tmp_path: Path, monkeypatch, level, limits, delay, state, count):
+@pytest.mark.parametrize(
+    ("level", "limits", "delay", "state", "count"),
+    [
+        ("L2", 1, 0, "Failed", 1),
+        ("L3", 1, 0, "Failed", 1),
+        ("L4", 1, 0, "Reviewing", 2),
+        ("L4", 2, 0, "Failed", 2),
+        ("L4", 1, 60, "Failed", 1),
+        ("L4", 1, 9, "Cancelled", 1),
+        ("L4", 1, 9, "Paused", 1),
+    ],
+)
+def test_chapter_autonomy_and_rate_limit_recovery(
+    tmp_path: Path, monkeypatch, level, limits, delay, state, count
+):
     calls = []
 
     class Provider:
@@ -153,7 +247,9 @@ def test_chapter_autonomy_and_rate_limit_recovery(tmp_path: Path, monkeypatch, l
             calls.append(request)
             if len(calls) <= limits:
                 raise ModelRateLimited(delay)
-            output = '{"findings":[]}' if "findings" in request.schema["properties"] else '{"text":"A draft."}'
+            props = request.schema["properties"]
+            assert isinstance(props, dict)
+            output = '{"findings":[]}' if "findings" in props else '{"text":"A draft."}'
             return ProviderOutput(output, 20, 10)
 
     monkeypatch.setattr(desktop_identity, "_configured_gateway", lambda: ModelGateway(Provider()))
@@ -161,21 +257,51 @@ def test_chapter_autonomy_and_rate_limit_recovery(tmp_path: Path, monkeypatch, l
     token, _ = sessions.issue("main", None)
 
     def call(op, **fields):
-        return _request(sessions, {"op": "workspace", "window": "main", "credential": token,
-                                   "request": {"op": op, **fields}})
+        return _request(
+            sessions,
+            {
+                "op": "workspace",
+                "window": "main",
+                "credential": token,
+                "request": {"op": op, **fields},
+            },
+        )
 
     try:
         project = call("project.create", name="Recovery", commandId=str(uuid4()))["data"]
         scope = {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
-        chapter = call("story.save", **scope, id=None, expected=0, commandId=str(uuid4()), draft={
-            "kind": "chapter", "title": "Recovery", "notes": "", "order": 1, "references": {},
-        })["data"]
+        chapter = call(
+            "story.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "chapter",
+                "title": "Recovery",
+                "notes": "",
+                "order": 1,
+                "references": {},
+            },
+        )["data"]
         target = {**scope, "id": chapter["id"], "version": 1}
-        args = {**target, "commandId": str(uuid4()), "brief": "Write a draft", "tokens": 32000, "seconds": 20}
+        args = {
+            **target,
+            "commandId": str(uuid4()),
+            "brief": "Write a draft",
+            "tokens": 32000,
+            "seconds": 20,
+        }
         assert call("workflow.start", **args, retryRateLimit="true")["error"] == "INVALID_REQUEST"
         assert call("workflow.start", **args, autonomy="L1")["error"] == "INVALID_REQUEST"
-        assert call("workflow.start", **args, autonomy=level, autoPlan=level == "L2")["error"] == "INVALID_REQUEST"
-        assert call("workflow.start", **args, autonomy=level, retryRateLimit=level != "L4")["error"] == "INVALID_REQUEST"
+        assert (
+            call("workflow.start", **args, autonomy=level, autoPlan=level == "L2")["error"]
+            == "INVALID_REQUEST"
+        )
+        assert (
+            call("workflow.start", **args, autonomy=level, retryRateLimit=level != "L4")["error"]
+            == "INVALID_REQUEST"
+        )
         run = call("workflow.start", **args, autonomy=level)["data"]["id"]
         until = monotonic() + 8
         while monotonic() < until:
@@ -185,7 +311,9 @@ def test_chapter_autonomy_and_rate_limit_recovery(tmp_path: Path, monkeypatch, l
             ):
                 assert detail["state"] == "Running"
                 action = "cancel" if state == "Cancelled" else "pause"
-                assert call("workflow.control", **scope, runId=run, action=action, commandId=str(uuid4()))["ok"]
+                assert call(
+                    "workflow.control", **scope, runId=run, action=action, commandId=str(uuid4())
+                )["ok"]
                 until_release = monotonic() + 2
                 while sessions.workflows.owner is not None and monotonic() < until_release:
                     sleep(0.03)
@@ -211,11 +339,20 @@ def test_chapter_autonomy_and_rate_limit_recovery(tmp_path: Path, monkeypatch, l
         sessions.close()
 
 
-@pytest.mark.parametrize(("interrupt", "full", "custom"), [
-    (None, False, False), ("edit", False, False), (None, True, False), ("revoke", False, False), (None, True, True),
-    ("oversized", False, False),
-])
-def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(tmp_path: Path, monkeypatch, interrupt, full, custom):
+@pytest.mark.parametrize(
+    ("interrupt", "full", "custom"),
+    [
+        (None, False, False),
+        ("edit", False, False),
+        (None, True, False),
+        ("revoke", False, False),
+        (None, True, True),
+        ("oversized", False, False),
+    ],
+)
+def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(
+    tmp_path: Path, monkeypatch, interrupt, full, custom
+):
     requests = []
     reviewing, release = Event(), Event()
 
@@ -225,7 +362,9 @@ def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(tmp_path: Path,
 
         def generate(self, request: GenerationRequest) -> ProviderOutput:
             requests.append(request)
-            field, = request.schema["properties"]
+            props = request.schema["properties"]
+            assert isinstance(props, dict)
+            (field,) = props
             assert field in ("findings", "observations", "evidence_issues")
             if interrupt:
                 reviewing.set()
@@ -238,63 +377,154 @@ def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(tmp_path: Path,
     viewer, _ = sessions.issue("viewer", None, can_write=False)
 
     def call(op, *, readonly=False, **fields):
-        return _request(sessions, {"op": "workspace", "window": "viewer" if readonly else "main",
-                                   "credential": viewer if readonly else token, "request": {"op": op, **fields}})
+        return _request(
+            sessions,
+            {
+                "op": "workspace",
+                "window": "viewer" if readonly else "main",
+                "credential": viewer if readonly else token,
+                "request": {"op": op, **fields},
+            },
+        )
 
     try:
         project = call("project.create", name="Analysis", commandId=str(uuid4()))["data"]
         scope = {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
-        chapter = call("story.save", **scope, id=None, expected=0, commandId=str(uuid4()), draft={
-            "kind": "chapter", "title": "Analysis", "notes": "", "order": 1, "references": {},
-        })["data"]
+        chapter = call(
+            "story.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "chapter",
+                "title": "Analysis",
+                "notes": "",
+                "order": 1,
+                "references": {},
+            },
+        )["data"]
         target = {**scope, "id": chapter["id"], "version": 1}
         body = "The harbor bell echoed through the fog."
         if interrupt == "oversized":
             body = "A" * 65_536
         saved = call("story.manuscriptSave", **target, expected=0, content=body)["data"]
-        args = {**target, "brief": "Check the saved manuscript", "tokens": 32000, "seconds": 20,
-                "autonomy": "L1", "manuscriptRevision": saved["revision"], "commandId": str(uuid4())}
+        args = {
+            **target,
+            "brief": "Check the saved manuscript",
+            "tokens": 32000,
+            "seconds": 20,
+            "autonomy": "L1",
+            "manuscriptRevision": saved["revision"],
+            "commandId": str(uuid4()),
+        }
         plan_args = {}
         if full:
-            note = call("research.save", **scope, id=None, expected=0, commandId=str(uuid4()), note={
-                "title": "Harbor register", "source": "Archive", "creator": "", "url": "",
-                "published": "", "accessed": "", "excerpt": "The harbor bell marks the hour.",
-            })["data"]
-            checked = call("research.assess", **scope, id=note["id"], expected=1, commandId=str(uuid4()),
-                           assessment={"status": "Verified", "confidence": 90, "rationale": "Checked archive"})["data"]
-            pack = call("knowledge.save", **scope, id=None, expected=0, commandId=str(uuid4()), name="Sources",
-                        enabled=True, members=[{"id": checked["id"], "version": checked["version"]}])["data"]
-            plan_args = {"definition": "chapter.saved_comprehensive_analysis.v1", "taskStyle": "Plain diction",
-                         "knowledgePack": {"id": pack["id"], "version": pack["version"]}}
+            note = call(
+                "research.save",
+                **scope,
+                id=None,
+                expected=0,
+                commandId=str(uuid4()),
+                note={
+                    "title": "Harbor register",
+                    "source": "Archive",
+                    "creator": "",
+                    "url": "",
+                    "published": "",
+                    "accessed": "",
+                    "excerpt": "The harbor bell marks the hour.",
+                },
+            )["data"]
+            checked = call(
+                "research.assess",
+                **scope,
+                id=note["id"],
+                expected=1,
+                commandId=str(uuid4()),
+                assessment={"status": "Verified", "confidence": 90, "rationale": "Checked archive"},
+            )["data"]
+            pack = call(
+                "knowledge.save",
+                **scope,
+                id=None,
+                expected=0,
+                commandId=str(uuid4()),
+                name="Sources",
+                enabled=True,
+                members=[{"id": checked["id"], "version": checked["version"]}],
+            )["data"]
+            plan_args = {
+                "definition": "chapter.saved_comprehensive_analysis.v1",
+                "taskStyle": "Plain diction",
+                "knowledgePack": {"id": pack["id"], "version": pack["version"]},
+            }
         assert call("workflow.start", readonly=True, **args)["error"] == "FORBIDDEN"
-        assert call("workflow.start", **args, definition="chapter.reviewed_draft.v1")["error"] == "INVALID_REQUEST"
-        assert call("workflow.start", **(args | {"manuscriptRevision": saved["revision"] + 1}))["error"] == "CONFLICT"
+        assert (
+            call("workflow.start", **args, definition="chapter.reviewed_draft.v1")["error"]
+            == "INVALID_REQUEST"
+        )
+        assert (
+            call("workflow.start", **(args | {"manuscriptRevision": saved["revision"] + 1}))[
+                "error"
+            ]
+            == "CONFLICT"
+        )
         assert call("workflow.start", **(args | {"autonomy": "L2"}))["error"] == "INVALID_REQUEST"
         if custom:
-            graph = {"context": [], "continuity": ["context"], "research": ["context", "continuity"],
-                     "style": ["context", "research"]}
-            create = {**scope, "id": None, "expected": 0, "name": "Evidence before style", "enabled": True}
+            graph = {
+                "context": [],
+                "continuity": ["context"],
+                "research": ["context", "continuity"],
+                "style": ["context", "research"],
+            }
+            create = {
+                **scope,
+                "id": None,
+                "expected": 0,
+                "name": "Evidence before style",
+                "enabled": True,
+            }
             invalid = graph | {"review": ["continuity"]}
-            assert call("workflowPack.save", **create, graph=invalid, commandId=str(uuid4()))["error"] == "INVALID_REQUEST"
+            assert (
+                call("workflowPack.save", **create, graph=invalid, commandId=str(uuid4()))["error"]
+                == "INVALID_REQUEST"
+            )
             pack = call("workflowPack.save", **create, graph=graph, commandId=str(uuid4()))["data"]
             definition = f"pack:{pack['id']}:1"
             plan_args["definition"] = definition
             catalog = call("workflow.catalog", **scope)["data"]
             plan = next(item["plan"] for item in catalog if item["id"] == definition)
             assert [step["id"] for step in plan] == ["context", "continuity", "research", "style"]
-            draft_request = {key: value for key, value in args.items() if key != "manuscriptRevision"}
-            assert call("workflow.start", **(draft_request | {"autonomy": "L2"}),
-                        definition=definition)["error"] == "INVALID_REQUEST"
+            draft_request = {
+                key: value for key, value in args.items() if key != "manuscriptRevision"
+            }
+            assert (
+                call(
+                    "workflow.start", **(draft_request | {"autonomy": "L2"}), definition=definition
+                )["error"]
+                == "INVALID_REQUEST"
+            )
         run = call("workflow.start", **args, **plan_args)["data"]["id"]
         current = saved
         if interrupt in ("edit", "revoke"):
             assert reviewing.wait(5)
             if interrupt == "edit":
-                current = call("story.manuscriptSave", **target, expected=saved["revision"],
-                               content="A newer draft.")["data"]
+                current = call(
+                    "story.manuscriptSave",
+                    **target,
+                    expected=saved["revision"],
+                    content="A newer draft.",
+                )["data"]
             else:
-                assert call("workflow.scopedRestrictionsSave", **scope, runId=run, level="task",
-                            expected=0, denied=["review_draft"])["ok"]
+                assert call(
+                    "workflow.scopedRestrictionsSave",
+                    **scope,
+                    runId=run,
+                    level="task",
+                    expected=0,
+                    denied=["review_draft"],
+                )["ok"]
             release.set()
         until = monotonic() + 8
         while monotonic() < until:
@@ -302,9 +532,15 @@ def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(tmp_path: Path,
             if detail["state"] in ("Completed", "Failed", "Paused"):
                 break
             sleep(0.03)
-        assert detail["state"] == {
-            None: "Completed", "edit": "Failed", "revoke": "Paused", "oversized": "Failed",
-        }[interrupt], detail["attempts"]
+        assert (
+            detail["state"]
+            == {
+                None: "Completed",
+                "edit": "Failed",
+                "revoke": "Paused",
+                "oversized": "Failed",
+            }[interrupt]
+        ), detail["attempts"]
         assert detail["request"]["manuscriptRevision"] == saved["revision"]
         outcomes = call("workflow.analysisList", readonly=True, **scope, after=None)["data"]
         if interrupt is None:
@@ -314,14 +550,20 @@ def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(tmp_path: Path,
             assert outcomes[0]["manuscriptRevision"] == saved["revision"]
             assert call("workflow.analysisList", **scope, after=run)["data"] == []
             other = call("project.create", name="Other project", commandId=str(uuid4()))["data"]
-            other_scope = {"projectId": str(other["project_id"]), "branchId": str(other["branch_id"])}
+            other_scope = {
+                "projectId": str(other["project_id"]),
+                "branchId": str(other["branch_id"]),
+            }
             assert call("workflow.analysisList", **other_scope, after=None)["data"] == []
             assert call("workflow.read", **other_scope, runId=run)["error"] == "NOT_FOUND"
         else:
             assert outcomes == []
         assert [attempt["node_id"] for attempt in detail["attempts"]] == (
-            ["context", "continuity", "research", "style"] if custom else
-            ["context", "continuity", "style", "research"] if full else ["context", "continuity"]
+            ["context", "continuity", "research", "style"]
+            if custom
+            else ["context", "continuity", "style", "research"]
+            if full
+            else ["context", "continuity"]
         )
         last = detail["attempts"][-1]
         if interrupt == "edit":
@@ -337,13 +579,33 @@ def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(tmp_path: Path,
         assert len(requests) == (0 if interrupt == "oversized" else 3 if full else 1)
         assert all(body in request.input_text for request in requests)
         if full:
-            assert loads(requests[2 if custom else 1].input_text)["task_style"] == plan_args["taskStyle"]
-            evidence = next(attempt["output"] for attempt in detail["attempts"] if attempt["node_id"] == "research")
+            assert (
+                loads(requests[2 if custom else 1].input_text)["task_style"]
+                == plan_args["taskStyle"]
+            )
+            evidence = next(
+                attempt["output"]
+                for attempt in detail["attempts"]
+                if attempt["node_id"] == "research"
+            )
             assert evidence["evidenceStatus"] == "reviewed"
             assert evidence["toolCalls"][0]["policy"]["decision"] == "ALLOW"
-        assert call("workflow.control", **scope, runId=run, action="accept", commandId=str(uuid4()))["error"] == "CONFLICT"
-        assert call("story.manuscriptSave", **target, expected=current["revision"], content="Other text",
-                    workflowId=run)["error"] == "NOT_FOUND"
+        assert (
+            call("workflow.control", **scope, runId=run, action="accept", commandId=str(uuid4()))[
+                "error"
+            ]
+            == "CONFLICT"
+        )
+        assert (
+            call(
+                "story.manuscriptSave",
+                **target,
+                expected=current["revision"],
+                content="Other text",
+                workflowId=run,
+            )["error"]
+            == "NOT_FOUND"
+        )
         assert call("story.manuscriptRead", **target, revision=None)["data"] == current
     finally:
         release.set()
@@ -351,28 +613,60 @@ def test_l1_saved_manuscript_analysis_does_not_generate_or_apply(tmp_path: Path,
 
 
 def test_continuity_routing_suggestions_preserve_observed_quality_and_usage():
-    row = {"floor": "no_canon_conflicts", "pairs": 3, "measuredPairs": 3, "matchingFindingsPairs": 3,
-           "differences": 0, "passedA": 3, "passedB": 3, "providerA": "local", "modelA": "alpha",
-           "providerB": "local", "modelB": "beta", "meanMsA": 80, "meanMsB": 100,
-           "meanTokensA": 30, "meanTokensB": 30}
-    assert continuity_route_suggestions([row]) == [{
-        "floor": "no_canon_conflicts", "pairs": 3, "candidateProvider": "local", "candidateModel": "alpha",
-        "baselineProvider": "local", "baselineModel": "beta", "candidateMs": 80, "baselineMs": 100,
-        "candidateTokens": 30, "baselineTokens": 30,
-    }]
-    for changes in ({"pairs": 2}, {"measuredPairs": 2}, {"matchingFindingsPairs": 2}, {"passedB": 2},
-                    {"differences": 1}, {"meanMsA": 81}, {"meanTokensA": 31}):
+    row = {
+        "floor": "no_canon_conflicts",
+        "pairs": 3,
+        "measuredPairs": 3,
+        "matchingFindingsPairs": 3,
+        "differences": 0,
+        "passedA": 3,
+        "passedB": 3,
+        "providerA": "local",
+        "modelA": "alpha",
+        "providerB": "local",
+        "modelB": "beta",
+        "meanMsA": 80,
+        "meanMsB": 100,
+        "meanTokensA": 30,
+        "meanTokensB": 30,
+    }
+    assert continuity_route_suggestions([row]) == [
+        {
+            "floor": "no_canon_conflicts",
+            "pairs": 3,
+            "candidateProvider": "local",
+            "candidateModel": "alpha",
+            "baselineProvider": "local",
+            "baselineModel": "beta",
+            "candidateMs": 80,
+            "baselineMs": 100,
+            "candidateTokens": 30,
+            "baselineTokens": 30,
+        }
+    ]
+    for changes in (
+        {"pairs": 2},
+        {"measuredPairs": 2},
+        {"matchingFindingsPairs": 2},
+        {"passedB": 2},
+        {"differences": 1},
+        {"meanMsA": 81},
+        {"meanTokensA": 31},
+    ):
         assert continuity_route_suggestions([row | changes]) == []
 
 
-def test_continuity_model_comparisons_pair_only_identical_requests(tmp_path: Path, monkeypatch) -> None:
+def test_continuity_model_comparisons_pair_only_identical_requests(
+    tmp_path: Path, monkeypatch
+) -> None:
     class Provider:
         name = "fixture"
         model = "alpha"
         prose = "First draft."
 
         def generate(self, request: GenerationRequest) -> ProviderOutput:
-            if "findings" in request.schema["properties"]:
+            props = request.schema["properties"]
+            if isinstance(props, dict) and "findings" in props:
                 return ProviderOutput('{"findings":[]}', 20, 10)
             return ProviderOutput(dumps({"text": self.prose}), 20, 10)
 
@@ -382,8 +676,15 @@ def test_continuity_model_comparisons_pair_only_identical_requests(tmp_path: Pat
     token, _ = sessions.issue("main", None)
 
     def call(op, **fields):
-        response = _request(sessions, {"op": "workspace", "window": "main", "credential": token,
-                                      "request": {"op": op, **fields}})
+        response = _request(
+            sessions,
+            {
+                "op": "workspace",
+                "window": "main",
+                "credential": token,
+                "request": {"op": op, **fields},
+            },
+        )
         assert response["ok"], response
         return response["data"]
 
@@ -392,13 +693,33 @@ def test_continuity_model_comparisons_pair_only_identical_requests(tmp_path: Pat
         scope = {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
 
         def chapter(where):
-            return call("story.save", **where, id=None, expected=0, commandId=str(uuid4()), draft={
-                "kind": "chapter", "title": "Harbor", "notes": "", "order": 1, "references": {},
-            })["id"]
+            return call(
+                "story.save",
+                **where,
+                id=None,
+                expected=0,
+                commandId=str(uuid4()),
+                draft={
+                    "kind": "chapter",
+                    "title": "Harbor",
+                    "notes": "",
+                    "order": 1,
+                    "references": {},
+                },
+            )["id"]
 
         def run(where, identifier, quality="no_findings"):
-            run = call("workflow.start", **where, id=identifier, version=1, brief="Write a draft", tokens=32000,
-                       seconds=20, commandId=str(uuid4()), quality=quality)["id"]
+            run = call(
+                "workflow.start",
+                **where,
+                id=identifier,
+                version=1,
+                brief="Write a draft",
+                tokens=32000,
+                seconds=20,
+                commandId=str(uuid4()),
+                quality=quality,
+            )["id"]
             until = monotonic() + 4
             while monotonic() < until:
                 detail = call("workflow.read", **where, runId=run)
@@ -420,11 +741,19 @@ def test_continuity_model_comparisons_pair_only_identical_requests(tmp_path: Pat
         run(scope, target)
         performance = call("runtime.performance", **scope, days=7)
         [pair] = performance["continuityComparisons"]
-        assert pair["matchingFindingsPairs"] == 1 and performance["continuityRouteSuggestions"] == []
+        assert (
+            pair["matchingFindingsPairs"] == 1 and performance["continuityRouteSuggestions"] == []
+        )
         assert (pair["modelA"], pair["modelB"], pair["floor"]) == ("alpha", "beta", "no_findings")
         assert pair["pairs"] == pair["passedA"] == pair["passedB"] == pair["measuredPairs"] == 1
         assert pair["meanTokensA"] == pair["meanTokensB"] == 30 and pair["differences"] == 0
-        fork = call("branch.create", projectId=scope["projectId"], expected=1, name="Fork", commandId=str(uuid4()))
+        fork = call(
+            "branch.create",
+            projectId=scope["projectId"],
+            expected=1,
+            name="Fork",
+            commandId=str(uuid4()),
+        )
         fork_scope = {**scope, "branchId": str(fork["branch_id"])}
         assert call("runtime.performance", **fork_scope, days=7)["continuityComparisons"] == []
     finally:
@@ -453,34 +782,58 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
             if len(calls) == 4:
                 second_entered.set()
                 assert second_release.wait(3)
-            output = (
-                '{"findings":[]}'
-                if "findings" in request.schema["properties"]
-                else '{"text":"A fictional harbor."}'
-            )
+            props = request.schema["properties"]
+            assert isinstance(props, dict)
+            output = '{"findings":[]}' if "findings" in props else '{"text":"A fictional harbor."}'
             if len(calls) == 9:
                 output = '{"findings":[{"detail":"Check the harbor plan.","source":0,"source_quote":"Harbor","manuscript_quote":"fictional harbor"}]}'
-            if "findings" in request.schema["properties"] and "Hidden tide gate" in request.input_text:
+            if "findings" in props and "Hidden tide gate" in request.input_text:
                 sources = loads(request.input_text)["sources"]
-                index = next(i for i, source in enumerate(sources) if source.get("unknown_to_viewpoint"))
-                output = dumps({"findings": [{"detail": "Check the character's knowledge.",
-                    "source": index, "source_quote": "Hidden tide gate", "manuscript_quote": "fictional harbor",
-                    "category": "viewpoint_knowledge"}]})
-            if "observations" in request.schema["properties"]:
+                index = next(
+                    i for i, source in enumerate(sources) if source.get("unknown_to_viewpoint")
+                )
+                output = dumps(
+                    {
+                        "findings": [
+                            {
+                                "detail": "Check the character's knowledge.",
+                                "source": index,
+                                "source_quote": "Hidden tide gate",
+                                "manuscript_quote": "fictional harbor",
+                                "category": "viewpoint_knowledge",
+                            }
+                        ]
+                    }
+                )
+            if "observations" in props:
                 output = '{"observations":[{"quote":"fictional harbor","detail":"Use a more concrete image."}]}'
                 if loads(request.input_text)["brief"] == "Invalid evidence fixture":
                     output = '{"observations":[{"quote":"imaginary lighthouse","detail":"Fabricated evidence."}]}'
-            if "evidence_issues" in request.schema["properties"]:
+            if "evidence_issues" in props:
                 payload = loads(request.input_text)
                 assert len(payload["sources"]) == 1
-                assert payload["sources"][0]["content"]["excerpt"] == "The harbor closes at low tide."
+                assert (
+                    payload["sources"][0]["content"]["excerpt"] == "The harbor closes at low tide."
+                )
                 if hold_research:
                     research_entered.set()
                     assert research_release.wait(5)
-                output = dumps({"evidence_issues": [] if clean_evidence else [{
-                    "source": 0, "draft_quote": "fictional harbor", "detail": "Check the harbor access.",
-                    "evidence_quote": "invented tide rule" if fabricate_evidence else "closes at low tide",
-                }]})
+                output = dumps(
+                    {
+                        "evidence_issues": []
+                        if clean_evidence
+                        else [
+                            {
+                                "source": 0,
+                                "draft_quote": "fictional harbor",
+                                "detail": "Check the harbor access.",
+                                "evidence_quote": "invented tide rule"
+                                if fabricate_evidence
+                                else "closes at low tide",
+                            }
+                        ]
+                    }
+                )
             return ProviderOutput(output, 35, 15)
 
     monkeypatch.setattr(desktop_identity, "_configured_gateway", lambda: ModelGateway(Provider()))
@@ -489,7 +842,7 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
     token, _ = sessions.issue("main", None)
     viewer, _ = sessions.issue("viewer", None, can_write=False)
 
-    def call(op: str, *, readonly: bool = False, **fields):
+    def call(op: str, *, readonly: Any = False, **fields: Any) -> Any:
         return _request(
             sessions,
             {
@@ -616,12 +969,18 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         catalog = call("runtime.capabilities", readonly=True, **scope)["data"]
         registered = {item["step"]: item for item in catalog}
         assert registered["review"]["requiresAuthor"] and not registered["review"]["usesModel"]
-        assert registered["write"]["usesModel"] and registered["write"]["permission"] == "draft_generation"
+        assert (
+            registered["write"]["usesModel"]
+            and registered["write"]["permission"] == "draft_generation"
+        )
         for node in result["attempts"]:
             capability = registered[node["node_id"]]
             assert node["policy"]["capability"] == capability["id"]
             assert node["policy"]["capabilityVersion"] == capability["version"]
-        assert call("runtime.capabilities", **(scope | {"branchId": str(uuid4())}))["error"] == "NOT_FOUND"
+        assert (
+            call("runtime.capabilities", **(scope | {"branchId": str(uuid4())}))["error"]
+            == "NOT_FOUND"
+        )
         assert result["attempts"][-2]["output"]["findings"] == []
         assert control("accept")["data"]["state"] == "Completed"
         assert call("workflow.analysisList", **scope, after=None)["data"] == []
@@ -702,11 +1061,23 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         assert read()["state"] == "Completed"
         leader = call("workflow.start", **{**args, "commandId": str(uuid4())})["data"]["id"]
         assert second_entered.wait(3)
-        queued = call("workflow.start", **{**args, "commandId": str(uuid4())}, priority="high")["data"]
+        queued = call("workflow.start", **{**args, "commandId": str(uuid4())}, priority="high")[
+            "data"
+        ]
         assert queued["state"] == "Queued"
         queued_detail = call("workflow.read", **scope, runId=queued["id"])["data"]
-        assert queued_detail["request"]["priority"] == "high" and queued_detail["dispatch"] == "Scheduled"
-        assert next(item for item in call("workflow.list", **scope)["data"] if item["id"] == queued["id"])["dispatch"] == "Scheduled"
+        assert (
+            queued_detail["request"]["priority"] == "high"
+            and queued_detail["dispatch"] == "Scheduled"
+        )
+        assert (
+            next(
+                item
+                for item in call("workflow.list", **scope)["data"]
+                if item["id"] == queued["id"]
+            )["dispatch"]
+            == "Scheduled"
+        )
         second_release.set()
         wait_for(
             lambda: all(
@@ -735,13 +1106,30 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
             == "WORKFLOW_QUALITY"
         )
         definitions = call("workflow.catalog", **scope)["data"]
-        research_plan = next(item for item in definitions if item["id"] == "chapter.research_review.v1")
-        assert [step["id"] for step in research_plan["plan"]] == ["context", "write", "continuity", "research", "review"]
+        research_plan = next(
+            item for item in definitions if item["id"] == "chapter.research_review.v1"
+        )
+        assert [step["id"] for step in research_plan["plan"]] == [
+            "context",
+            "write",
+            "continuity",
+            "research",
+            "review",
+        ]
         styled_plan = next(item for item in definitions if item["id"] == "chapter.style_review.v1")
         assert styled_plan["plan"][-1]["dependencies"] == ("write", "continuity", "style")
+
         def create_skill(name, instruction):
-            item = call("skill.save", **scope, id=None, expected=0, commandId=str(uuid4()),
-                        name=name, enabled=True, instruction=instruction)["data"]
+            item = call(
+                "skill.save",
+                **scope,
+                id=None,
+                expected=0,
+                commandId=str(uuid4()),
+                name=name,
+                enabled=True,
+                instruction=instruction,
+            )["data"]
             return {key: item[key] for key in ("id", "version")}
 
         writer_skill = create_skill("Draft guide", "Use concrete motion in the prose.")
@@ -761,13 +1149,34 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
             == "INVALID_REQUEST"
         )
         for invalid_context in (8191, 24577, True):
-            assert call("workflow.start", **(styled_args | {"contextBytes": invalid_context}))["error"] == "INVALID_REQUEST"
-        assert call("workflow.start", **(styled_args | {"definition": "chapter.reviewed_draft.v1"}))["error"] == "INVALID_REQUEST"
-        large = call("story.save", **scope, id=None, expected=0, commandId=str(uuid4()), draft={
-            "kind": "chapter", "title": "Large chapter", "notes": "x" * 8192,
-            "order": 99, "references": {},
-        })["data"]
-        assert call("workflow.start", **(styled_args | {"id": large["id"]}))["error"] == "WORKFLOW_CONTEXT_LIMIT"
+            assert (
+                call("workflow.start", **(styled_args | {"contextBytes": invalid_context}))["error"]
+                == "INVALID_REQUEST"
+            )
+        assert (
+            call("workflow.start", **(styled_args | {"definition": "chapter.reviewed_draft.v1"}))[
+                "error"
+            ]
+            == "INVALID_REQUEST"
+        )
+        large = call(
+            "story.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "chapter",
+                "title": "Large chapter",
+                "notes": "x" * 8192,
+                "order": 99,
+                "references": {},
+            },
+        )["data"]
+        assert (
+            call("workflow.start", **(styled_args | {"id": large["id"]}))["error"]
+            == "WORKFLOW_CONTEXT_LIMIT"
+        )
         styled = call("workflow.start", **styled_args)["data"]["id"]
 
         def styled_run():
@@ -800,8 +1209,13 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
             )["data"]["state"]
             == "Completed"
         )
-        styled_revision = call("story.manuscriptSave", **target, expected=adopted["revision"],
-                               content="A styled revision.", workflowId=styled)["data"]
+        styled_revision = call(
+            "story.manuscriptSave",
+            **target,
+            expected=adopted["revision"],
+            content="A styled revision.",
+            workflowId=styled,
+        )["data"]
         assert styled_revision["provenance"]["manifest"] == compiled["output"]["manifest"]
         invalid = call(
             "workflow.start",
@@ -817,30 +1231,71 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         wait_for(lambda: sessions.workflows.owner is None)
 
         def create(kind, title, notes, *, order=None, references=None):
-            return call("story.save", **scope, id=None, expected=0, commandId=str(uuid4()), draft={
-                "kind": kind, "title": title, "notes": notes, "order": order,
-                "references": references or {},
-            })["data"]["id"]
+            return call(
+                "story.save",
+                **scope,
+                id=None,
+                expected=0,
+                commandId=str(uuid4()),
+                draft={
+                    "kind": kind,
+                    "title": title,
+                    "notes": notes,
+                    "order": order,
+                    "references": references or {},
+                },
+            )["data"]["id"]
 
         pilot = create("character", "Pilot", "Secret in character notes")
         secret = create("story_fact", "Hidden tide gate", "Secret in fact")
-        known = create("story_fact", "Falling tide", "Visible tide drops at noon", references={"known_by": [pilot]})
-        arc = create("story_arc", "Crossing", "Secret in arc notes", references={"characters": [pilot]})
+        known = create(
+            "story_fact",
+            "Falling tide",
+            "Visible tide drops at noon",
+            references={"known_by": [pilot]},
+        )
+        arc = create(
+            "story_arc", "Crossing", "Secret in arc notes", references={"characters": [pilot]}
+        )
         prior = create("chapter", "Before", "", order=1, references={"arc": [arc]})
-        assert call("story.manuscriptSave", **scope, id=prior, version=1, expected=0,
-                    content="Secret in previous prose")["ok"]
-        pov = create("chapter", "Secret in chapter title", "Secret in chapter notes", order=2,
-                     references={"viewpoint": [pilot], "facts": [secret, known], "arc": [arc]})
+        assert call(
+            "story.manuscriptSave",
+            **scope,
+            id=prior,
+            version=1,
+            expected=0,
+            content="Secret in previous prose",
+        )["ok"]
+        pov = create(
+            "chapter",
+            "Secret in chapter title",
+            "Secret in chapter notes",
+            order=2,
+            references={"viewpoint": [pilot], "facts": [secret, known], "arc": [arc]},
+        )
         start_calls = len(calls)
-        pov_run = call("workflow.start", **(args | {"id": pov, "commandId": str(uuid4())}),
-                       costCapMicros=100_000, rateMicros=1_000_000)["data"]["id"]
-        wait_for(lambda: call("workflow.read", **scope, runId=pov_run)["data"]["state"] == "Reviewing")
+        pov_run = call(
+            "workflow.start",
+            **(args | {"id": pov, "commandId": str(uuid4())}),
+            costCapMicros=100_000,
+            rateMicros=1_000_000,
+        )["data"]["id"]
+        wait_for(
+            lambda: call("workflow.read", **scope, runId=pov_run)["data"]["state"] == "Reviewing"
+        )
         writer, reviewer = calls[start_calls:]
         assert loads(writer.input_text)["viewpoint_only"] is True
         assert "Visible tide drops at noon" in writer.input_text
         assert "Secret in" not in writer.input_text
         assert "Hidden tide gate" not in writer.input_text and secret not in writer.input_text
-        for secret_text in ("fact", "character notes", "arc notes", "previous prose", "chapter title", "chapter notes"):
+        for secret_text in (
+            "fact",
+            "character notes",
+            "arc notes",
+            "previous prose",
+            "chapter title",
+            "chapter notes",
+        ):
             assert f"Secret in {secret_text}" in reviewer.input_text
         inspected = call("workflow.read", **scope, runId=pov_run)["data"]
         outputs = {node["node_id"]: node["output"] for node in inspected["attempts"]}
@@ -853,22 +1308,33 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         assert all(source["source_id"] != secret for source in outputs["write"]["sources"])
         finding = outputs["continuity"]["findings"][0]
         assert finding["category"] == "viewpoint_knowledge"
-        assert finding["source"]["source_id"] == secret and finding["source"]["unknown_to_viewpoint"]
+        assert (
+            finding["source"]["source_id"] == secret and finding["source"]["unknown_to_viewpoint"]
+        )
         monitor = call("runtime.contexts", readonly=True, **scope, before=None)["data"]
         entry = monitor["items"][0]
         manifest = outputs["context"]["manifest"]
         assert entry == {
-            "runId": pov_run, "chapterId": pov, "chapterVersion": 1,
-            "chapterTitle": "Secret in chapter title", "compiledAt": entry["compiledAt"],
-            "byteBudget": manifest["byte_budget"], "bytesUsed": manifest["bytes_used"],
-            "included": len(outputs["context"]["sources"]), "omitted": len(manifest["omitted"]),
-            "conflicts": len(manifest.get("conflicts", [])), "withheldFacts": 1,
+            "runId": pov_run,
+            "chapterId": pov,
+            "chapterVersion": 1,
+            "chapterTitle": "Secret in chapter title",
+            "compiledAt": entry["compiledAt"],
+            "byteBudget": manifest["byte_budget"],
+            "bytesUsed": manifest["bytes_used"],
+            "included": len(outputs["context"]["sources"]),
+            "omitted": len(manifest["omitted"]),
+            "conflicts": len(manifest.get("conflicts", [])),
+            "withheldFacts": 1,
         }
         older = call("runtime.contexts", **scope, before=pov_run)["data"]
         assert older["items"] and older["items"] == monitor["items"][1:]
         assert call("runtime.contexts", **fork_scope, before=None)["data"]["items"] == []
         assert call("runtime.contexts", **fork_scope, before=pov_run)["error"] == "NOT_FOUND"
-        assert call("runtime.contexts", **(scope | {"branchId": str(uuid4())}), before=None)["error"] == "NOT_FOUND"
+        assert (
+            call("runtime.contexts", **(scope | {"branchId": str(uuid4())}), before=None)["error"]
+            == "NOT_FOUND"
+        )
         metrics = call("runtime.performance", readonly=True, **scope, days=7)["data"]
         assert metrics["authorReview"]["confirmed"] == 2
         assert metrics["authorReview"]["awaiting"] >= 1
@@ -885,80 +1351,205 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         assert sum(row["styleObservations"] or 0 for row in usage) == 1
         assert all(row["evaluated"] == 0 for row in usage if row["step"] == "style")
         assert any(row["compiledContexts"] > 0 and row["omittedSources"] >= 0 for row in usage)
-        assert any(row["timedCalls"] > 0 and row["meanModelMs"] >= 0 for row in usage if row["step"] == "write")
+        assert any(
+            row["timedCalls"] > 0 and row["meanModelMs"] >= 0
+            for row in usage
+            if row["step"] == "write"
+        )
         fork_metrics = call("runtime.performance", **fork_scope, days=7)["data"]
         assert fork_metrics["rows"] == []
         assert fork_metrics["authorReview"] == {"confirmed": 0, "awaiting": 0}
-        assert all(fork_metrics["contextCache"][key] == 0
-                   for key in ("entries", "hits", "misses", "bypasses"))
-        assert call("runtime.performance", **(scope | {"branchId": str(uuid4())}), days=7)["error"] == "NOT_FOUND"
+        assert all(
+            fork_metrics["contextCache"][key] == 0
+            for key in ("entries", "hits", "misses", "bypasses")
+        )
+        assert (
+            call("runtime.performance", **(scope | {"branchId": str(uuid4())}), days=7)["error"]
+            == "NOT_FOUND"
+        )
         assert call("runtime.performance", **scope, days=10)["error"] == "INVALID_REQUEST"
         wait_for(lambda: sessions.workflows.owner is None)
 
         # Changing only a fact hidden from the writer invalidates the independent review.
-        assert call("story.save", **scope, id=secret, expected=1, commandId=str(uuid4()), draft={
-            "kind": "story_fact", "title": "Hidden tide gate", "notes": "Revised secret",
-            "order": None, "references": {},
-        })["ok"]
-        assert call("workflow.control", **scope, runId=pov_run, action="accept",
-                    commandId=str(uuid4()))["error"] == "WORKFLOW_SOURCE_CHANGED"
+        assert call(
+            "story.save",
+            **scope,
+            id=secret,
+            expected=1,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "story_fact",
+                "title": "Hidden tide gate",
+                "notes": "Revised secret",
+                "order": None,
+                "references": {},
+            },
+        )["ok"]
+        assert (
+            call(
+                "workflow.control", **scope, runId=pov_run, action="accept", commandId=str(uuid4())
+            )["error"]
+            == "WORKFLOW_SOURCE_CHANGED"
+        )
         assert call("workflow.read", **scope, runId=pov_run)["data"]["state"] == "Reviewing"
 
-        refreshed = call("workflow.start", **(args | {"id": pov, "commandId": str(uuid4())}))["data"]["id"]
-        wait_for(lambda: call("workflow.read", **scope, runId=refreshed)["data"]["state"] == "Reviewing")
-        assert call("workflow.control", **scope, runId=refreshed, action="accept",
-                    commandId=str(uuid4()))["data"]["state"] == "Completed"
-        assert call("story.save", **scope, id=secret, expected=2, commandId=str(uuid4()), draft={
-            "kind": "story_fact", "title": "Hidden tide gate", "notes": "Changed after acceptance",
-            "order": None, "references": {},
-        })["ok"]
+        refreshed = call("workflow.start", **(args | {"id": pov, "commandId": str(uuid4())}))[
+            "data"
+        ]["id"]
+        wait_for(
+            lambda: call("workflow.read", **scope, runId=refreshed)["data"]["state"] == "Reviewing"
+        )
+        assert (
+            call(
+                "workflow.control",
+                **scope,
+                runId=refreshed,
+                action="accept",
+                commandId=str(uuid4()),
+            )["data"]["state"]
+            == "Completed"
+        )
+        assert call(
+            "story.save",
+            **scope,
+            id=secret,
+            expected=2,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "story_fact",
+                "title": "Hidden tide gate",
+                "notes": "Changed after acceptance",
+                "order": None,
+                "references": {},
+            },
+        )["ok"]
         pov_target = {**scope, "id": pov, "version": 1}
-        assert call("story.manuscriptSave", **pov_target, expected=0, content="A fictional harbor.",
-                    workflowId=refreshed)["error"] == "WORKFLOW_SOURCE_CHANGED"
+        assert (
+            call(
+                "story.manuscriptSave",
+                **pov_target,
+                expected=0,
+                content="A fictional harbor.",
+                workflowId=refreshed,
+            )["error"]
+            == "WORKFLOW_SOURCE_CHANGED"
+        )
         assert call("story.manuscriptRead", **pov_target, revision=None)["data"]["revision"] == 0
         assert call("story.manuscriptSave", **pov_target, expected=0, content="Manual draft")["ok"]
         wait_for(lambda: sessions.workflows.owner is None)
 
-        graph = {"context": [], "write": ["context"], "style": ["context", "write"],
-                 "continuity": ["context", "write", "style"], "research": ["context", "write"],
-                 "review": ["write", "continuity", "style", "research"]}
-        pack_args = {"id": None, "expected": 0, "name": "Style before continuity", "enabled": True,
-                     "graph": graph, "commandId": str(uuid4())}
-        assert call("workflowPack.save", readonly=True, **scope, **pack_args)["error"] == "FORBIDDEN"
+        graph = {
+            "context": [],
+            "write": ["context"],
+            "style": ["context", "write"],
+            "continuity": ["context", "write", "style"],
+            "research": ["context", "write"],
+            "review": ["write", "continuity", "style", "research"],
+        }
+        pack_args = {
+            "id": None,
+            "expected": 0,
+            "name": "Style before continuity",
+            "enabled": True,
+            "graph": graph,
+            "commandId": str(uuid4()),
+        }
+        assert (
+            call("workflowPack.save", readonly=True, **scope, **pack_args)["error"] == "FORBIDDEN"
+        )
         cyclic = graph | {"style": ["context", "write", "continuity"]}
-        assert call("workflowPack.save", **scope, **(pack_args | {"graph": cyclic}))["error"] == "INVALID_REQUEST"
-        assert call("workflowPack.save", **scope, **(pack_args | {"graph": graph | {"review": ["write"]}}))["error"] == "INVALID_REQUEST"
+        assert (
+            call("workflowPack.save", **scope, **(pack_args | {"graph": cyclic}))["error"]
+            == "INVALID_REQUEST"
+        )
+        assert (
+            call(
+                "workflowPack.save",
+                **scope,
+                **(pack_args | {"graph": graph | {"review": ["write"]}}),
+            )["error"]
+            == "INVALID_REQUEST"
+        )
         pack = call("workflowPack.save", **scope, **pack_args)["data"]
         assert call("workflowPack.save", **scope, **pack_args)["data"] == pack
-        assert call("workflowPack.read", **fork_scope, id=pack["id"], version=1)["error"] == "NOT_FOUND"
-        custom = next(plan for plan in call("workflow.catalog", **scope)["data"] if plan.get("packId") == pack["id"])
-        assert [item["id"] for item in custom["plan"]] == ["context", "write", "style", "continuity", "research", "review"]
+        assert (
+            call("workflowPack.read", **fork_scope, id=pack["id"], version=1)["error"]
+            == "NOT_FOUND"
+        )
+        custom = next(
+            plan
+            for plan in call("workflow.catalog", **scope)["data"]
+            if plan.get("packId") == pack["id"]
+        )
+        assert [item["id"] for item in custom["plan"]] == [
+            "context",
+            "write",
+            "style",
+            "continuity",
+            "research",
+            "review",
+        ]
         policy_scope = {**scope, "definition": custom["id"]}
         policy_change = {**policy_scope, "expected": 0, "denied": ["review_style"]}
-        assert call("workflow.definitionRestrictionsRead", **(policy_scope | fork_scope))["error"] == "NOT_FOUND"
-        assert call("workflow.definitionRestrictionsSave", **(policy_change | fork_scope))["error"] == "NOT_FOUND"
-        assert call("workflow.definitionRestrictionsSave", **policy_change, readonly=True)["error"] == "FORBIDDEN"
-        assert call("workflow.definitionRestrictionsRead", **policy_scope, readonly=True)["data"]["workflow"]["version"] == 0
+        assert (
+            call("workflow.definitionRestrictionsRead", **(policy_scope | fork_scope))["error"]
+            == "NOT_FOUND"
+        )
+        assert (
+            call("workflow.definitionRestrictionsSave", **(policy_change | fork_scope))["error"]
+            == "NOT_FOUND"
+        )
+        assert (
+            call("workflow.definitionRestrictionsSave", **policy_change, readonly=True)["error"]
+            == "FORBIDDEN"
+        )
+        assert (
+            call("workflow.definitionRestrictionsRead", **policy_scope, readonly=True)["data"][
+                "workflow"
+            ]["version"]
+            == 0
+        )
         written = call("workflow.definitionRestrictionsSave", **policy_change)["data"]["workflow"]
         assert written == {"version": 1, "denied": ["review_style"]}
-        assert call("workflow.definitionRestrictionsSave", **policy_change)["data"]["workflow"] == written
-        assert call("workflow.definitionRestrictionsSave", **(policy_change | {"denied": []}))["error"] == "CONFLICT"
-        assert next(item for item in call("workflow.catalog", **scope)["data"] if item["id"] == custom["id"])[
-            "restrictedCapabilities"
-        ] == {"review_style": ["workflow"]}
-        assert call("workflow.definitionRestrictionsSave", **(policy_change | {"expected": 1, "denied": []}))["ok"]
+        assert (
+            call("workflow.definitionRestrictionsSave", **policy_change)["data"]["workflow"]
+            == written
+        )
+        assert (
+            call("workflow.definitionRestrictionsSave", **(policy_change | {"denied": []}))["error"]
+            == "CONFLICT"
+        )
+        assert next(
+            item for item in call("workflow.catalog", **scope)["data"] if item["id"] == custom["id"]
+        )["restrictedCapabilities"] == {"review_style": ["workflow"]}
+        assert call(
+            "workflow.definitionRestrictionsSave", **(policy_change | {"expected": 1, "denied": []})
+        )["ok"]
 
         def unavailable():
             raise ModelError("MODEL_UNAVAILABLE")
 
         monkeypatch.setattr(desktop_identity, "_configured_gateway", unavailable)
         custom_args = styled_args | {"definition": custom["id"], "commandId": str(uuid4())}
-        assert call("workflow.start", **(styled_args | {"commandId": str(uuid4())}),
-                    requireVerifiedEvidence=True)["error"] == "INVALID_REQUEST"
-        combined = next(plan for plan in call("workflow.catalog", **scope)["data"]
-                        if plan["id"] == "chapter.comprehensive_review.v1")
+        assert (
+            call(
+                "workflow.start",
+                **(styled_args | {"commandId": str(uuid4())}),
+                requireVerifiedEvidence=True,
+            )["error"]
+            == "INVALID_REQUEST"
+        )
+        combined = next(
+            plan
+            for plan in call("workflow.catalog", **scope)["data"]
+            if plan["id"] == "chapter.comprehensive_review.v1"
+        )
         assert combined["plan"][-1]["dependencies"] == ("write", "continuity", "style", "research")
-        automatic = styled_args | {"commandId": str(uuid4()), "autoPlan": True, "requireVerifiedEvidence": True}
+        automatic = styled_args | {
+            "commandId": str(uuid4()),
+            "autoPlan": True,
+            "requireVerifiedEvidence": True,
+        }
         assert call("workflow.start", **automatic)["error"] == "INVALID_REQUEST"
         automatic["definition"] = combined["id"]
         strict = call("workflow.start", **automatic)["data"]["id"]
@@ -967,78 +1558,199 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         assert planned["definition"] == combined["id"] and planned["request"]["autoPlan"] is True
         pending = call("workflow.start", **custom_args)["data"]
         assert pending["state"] == "Queued"
-        assert call("workflow.read", **scope, runId=pending["id"])["data"]["dispatch"] == "NeedsResume"
-        disabled = pack_args | {"id": pack["id"], "expected": 1, "enabled": False, "commandId": str(uuid4())}
+        assert (
+            call("workflow.read", **scope, runId=pending["id"])["data"]["dispatch"] == "NeedsResume"
+        )
+        disabled = pack_args | {
+            "id": pack["id"],
+            "expected": 1,
+            "enabled": False,
+            "commandId": str(uuid4()),
+        }
         assert call("workflowPack.save", **scope, **disabled)["data"]["version"] == 2
         assert call("workflow.definitionRestrictionsSave", **policy_change)["error"] == "CONFLICT"
-        assert not any(plan.get("packId") == pack["id"] for plan in call("workflow.catalog", **scope)["data"])
-        assert call("workflow.start", **(custom_args | {"commandId": str(uuid4())}))["error"] == "CONFLICT"
-        monkeypatch.setattr(desktop_identity, "_configured_gateway", lambda: ModelGateway(Provider()))
+        assert not any(
+            plan.get("packId") == pack["id"] for plan in call("workflow.catalog", **scope)["data"]
+        )
+        assert (
+            call("workflow.start", **(custom_args | {"commandId": str(uuid4())}))["error"]
+            == "CONFLICT"
+        )
+        monkeypatch.setattr(
+            desktop_identity, "_configured_gateway", lambda: ModelGateway(Provider())
+        )
         cursor = len(calls)
         resume = {**scope, "runId": pending["id"], "commandId": str(uuid4()), "action": "resume"}
         assert call("workflow.control", **resume)["ok"]
-        wait_for(lambda: call("workflow.read", **scope, runId=pending["id"])["data"]["state"] == "Reviewing")
-        assert [list(item.schema["properties"]) for item in calls[cursor:]] == [["text"], ["observations"], ["findings"]]
+        wait_for(
+            lambda: (
+                call("workflow.read", **scope, runId=pending["id"])["data"]["state"] == "Reviewing"
+            )
+        )
+        assert [
+            list(item.schema["properties"])
+            for item in calls[cursor:]
+            if isinstance(item.schema["properties"], dict)
+        ] == [
+            ["text"],
+            ["observations"],
+            ["findings"],
+        ]
         no_evidence = call("workflow.read", **scope, runId=pending["id"])["data"]["attempts"]
-        assert next(node["output"] for node in no_evidence if node["node_id"] == "research")["evidenceStatus"] == "no_sources"
-        assert call("workflow.read", **scope, runId=pending["id"])["data"]["definitionName"] == pack["name"]
-        assert call("workflow.control", **(resume | {"action": "accept", "commandId": str(uuid4())}))["data"]["state"] == "Completed"
+        assert (
+            next(node["output"] for node in no_evidence if node["node_id"] == "research")[
+                "evidenceStatus"
+            ]
+            == "no_sources"
+        )
+        assert (
+            call("workflow.read", **scope, runId=pending["id"])["data"]["definitionName"]
+            == pack["name"]
+        )
+        assert (
+            call("workflow.control", **(resume | {"action": "accept", "commandId": str(uuid4())}))[
+                "data"
+            ]["state"]
+            == "Completed"
+        )
         wait_for(lambda: sessions.workflows.owner is None)
 
         def control_evidence(run_id, action):
-            return call("workflow.control", **scope, runId=run_id, action=action, commandId=str(uuid4()))
+            return call(
+                "workflow.control", **scope, runId=run_id, action=action, commandId=str(uuid4())
+            )
 
         def inspect_evidence(run_id):
             return call("workflow.read", **scope, runId=run_id)["data"]
 
         combined_scope = {**scope, "definition": combined["id"]}
-        assert call("workflow.definitionRestrictionsSave", **combined_scope, expected=0, denied=["review_style"])["ok"]
+        assert call(
+            "workflow.definitionRestrictionsSave",
+            **combined_scope,
+            expected=0,
+            denied=["review_style"],
+        )["ok"]
         assert control_evidence(strict, "resume")["ok"]
         wait_for(lambda: inspect_evidence(strict)["state"] == "Paused")
         blocked = inspect_evidence(strict)["attempts"][-1]
         assert blocked["node_id"] == "style" and blocked["policy"]["restrictedBy"] == ["workflow"]
         wait_for(lambda: sessions.workflows.owner is None)
-        assert call("workflow.definitionRestrictionsSave", **combined_scope, expected=1, denied=[])["ok"]
+        assert call("workflow.definitionRestrictionsSave", **combined_scope, expected=1, denied=[])[
+            "ok"
+        ]
         assert control_evidence(strict, "resume")["ok"]
         wait_for(lambda: inspect_evidence(strict)["state"] == "Reviewing")
-        assert [node["node_id"] for node in inspect_evidence(strict)["attempts"] if node["state"] == "Succeeded"] == [
-            "context", "write", "continuity", "style", "research", "review",
+        assert [
+            node["node_id"]
+            for node in inspect_evidence(strict)["attempts"]
+            if node["state"] == "Succeeded"
+        ] == [
+            "context",
+            "write",
+            "continuity",
+            "style",
+            "research",
+            "review",
         ]
         assert control_evidence(strict, "accept")["error"] == "WORKFLOW_QUALITY"
         wait_for(lambda: sessions.workflows.owner is None)
-        note = {"title": "Harbor register", "source": "Archive", "creator": "", "url": "", "published": "",
-                "accessed": "", "excerpt": "The harbor closes at low tide."}
+        note = {
+            "title": "Harbor register",
+            "source": "Archive",
+            "creator": "",
+            "url": "",
+            "published": "",
+            "accessed": "",
+            "excerpt": "The harbor closes at low tide.",
+        }
         for location in (scope, fork_scope):
-            item = call("research.save", **location, id=None, expected=0, commandId=str(uuid4()), note=note)["data"]
-            checked = call("research.assess", **location, id=item["id"], expected=1, commandId=str(uuid4()),
-                           assessment={"status": "Verified", "confidence": 90, "rationale": "Checked the register"})["data"]
+            item = call(
+                "research.save", **location, id=None, expected=0, commandId=str(uuid4()), note=note
+            )["data"]
+            checked = call(
+                "research.assess",
+                **location,
+                id=item["id"],
+                expected=1,
+                commandId=str(uuid4()),
+                assessment={
+                    "status": "Verified",
+                    "confidence": 90,
+                    "rationale": "Checked the register",
+                },
+            )["data"]
             if location == scope:
                 source = checked
-        evidence_pack = call("workflowPack.save", **scope, **(pack_args | {
-            "name": "Evidence review", "commandId": str(uuid4()),
-        }))["data"]
-        other_note = call("research.save", **scope, id=None, expected=0, commandId=str(uuid4()),
-                          note=note | {"excerpt": "Harbor material outside the selected pack."})["data"]
-        assert call("research.assess", **scope, id=other_note["id"], expected=1, commandId=str(uuid4()),
-                    assessment={"status": "Verified", "confidence": 95, "rationale": "Independent register"})["ok"]
-        pack_fields = {"name": "Harbor sources", "enabled": True,
-                       "members": [{"id": source["id"], "version": source["version"]}]}
-        knowledge = call("knowledge.save", **scope, id=None, expected=0, commandId=str(uuid4()), **pack_fields)["data"]
-        evidence_args = custom_args | {"definition": f"pack:{evidence_pack['id']}:1", "commandId": str(uuid4()),
-                                       "requireVerifiedEvidence": True,
-                                       "knowledgePack": {"id": knowledge["id"], "version": 1}}
+        evidence_pack = call(
+            "workflowPack.save",
+            **scope,
+            **(
+                pack_args
+                | {
+                    "name": "Evidence review",
+                    "commandId": str(uuid4()),
+                }
+            ),
+        )["data"]
+        other_note = call(
+            "research.save",
+            **scope,
+            id=None,
+            expected=0,
+            commandId=str(uuid4()),
+            note=note | {"excerpt": "Harbor material outside the selected pack."},
+        )["data"]
+        assert call(
+            "research.assess",
+            **scope,
+            id=other_note["id"],
+            expected=1,
+            commandId=str(uuid4()),
+            assessment={
+                "status": "Verified",
+                "confidence": 95,
+                "rationale": "Independent register",
+            },
+        )["ok"]
+        pack_fields = {
+            "name": "Harbor sources",
+            "enabled": True,
+            "members": [{"id": source["id"], "version": source["version"]}],
+        }
+        knowledge = call(
+            "knowledge.save", **scope, id=None, expected=0, commandId=str(uuid4()), **pack_fields
+        )["data"]
+        evidence_args = custom_args | {
+            "definition": f"pack:{evidence_pack['id']}:1",
+            "commandId": str(uuid4()),
+            "requireVerifiedEvidence": True,
+            "knowledgePack": {"id": knowledge["id"], "version": 1},
+        }
         evidence_run = call("workflow.start", **evidence_args)["data"]["id"]
 
         wait_for(lambda: inspect_evidence(evidence_run)["state"] == "Reviewing")
-        output = next(node["output"] for node in inspect_evidence(evidence_run)["attempts"]
-                      if node["node_id"] == "research")
-        assert output["evidenceStatus"] == "reviewed" and output["evidenceIssues"][0]["evidence_quote"] == "closes at low tide"
+        output = next(
+            node["output"]
+            for node in inspect_evidence(evidence_run)["attempts"]
+            if node["node_id"] == "research"
+        )
+        assert (
+            output["evidenceStatus"] == "reviewed"
+            and output["evidenceIssues"][0]["evidence_quote"] == "closes at low tide"
+        )
         assert output["toolCalls"][0]["tool"] == "research.locate_citations"
         assert output["toolCalls"][0]["matchedClaims"] == 1
         assert output["toolCalls"][0]["policy"] == {
-            "decision": "ALLOW", "reason": "REGISTERED_LOCAL_TOOL", "source": "author_session", **scope,
+            "decision": "ALLOW",
+            "reason": "REGISTERED_LOCAL_TOOL",
+            "source": "author_session",
+            **scope,
         }
-        assert output["evidenceIssues"][0]["locations"]["evidence"] == {"start": 11, "end": 29, "occurrences": 1}
+        assert output["evidenceIssues"][0]["locations"]["evidence"] == {
+            "start": 11,
+            "end": 29,
+            "occurrences": 1,
+        }
         assert output["sources"][0]["source_id"] == source["id"]
         assert output["sources"][0]["source_version"] == source["version"]
         assert output["sources"][0]["pack_id"] == knowledge["id"]
@@ -1050,11 +1762,18 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         assert control_evidence(evidence_run, "accept")["error"] == "WORKFLOW_QUALITY"
         wait_for(lambda: sessions.workflows.owner is None)
         tool = "research.locate_citations"
-        denied_args = evidence_args | {"commandId": str(uuid4()), "initialDeniedCapabilities": [tool]}
+        denied_args = evidence_args | {
+            "commandId": str(uuid4()),
+            "initialDeniedCapabilities": [tool],
+        }
         denied_run = call("workflow.start", **denied_args)["data"]["id"]
         wait_for(lambda: inspect_evidence(denied_run)["state"] == "Paused")
         blocked = inspect_evidence(denied_run)["attempts"][-1]
-        assert blocked["node_id"] == "research" and blocked["tokens"] == 0 and blocked["output"] is None
+        assert (
+            blocked["node_id"] == "research"
+            and blocked["tokens"] == 0
+            and blocked["output"] is None
+        )
         assert blocked["error"] == "WORKFLOW_CAPABILITY_RESTRICTED"
         assert blocked["policy"]["restrictedCapability"] == tool
         assert blocked["policy"]["restrictedBy"] == ["task"]
@@ -1062,57 +1781,113 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         assert control_evidence(denied_run, "cancel")["ok"]
         wait_for(lambda: sessions.workflows.owner is None)
         hold_research = True
-        revoked_run = call("workflow.start", **(evidence_args | {"commandId": str(uuid4())}))["data"]["id"]
+        revoked_run = call("workflow.start", **(evidence_args | {"commandId": str(uuid4())}))[
+            "data"
+        ]["id"]
         assert research_entered.wait(5)
-        assert call("workflow.scopedRestrictionsSave", **scope, runId=revoked_run, level="task",
-                    expected=0, denied=[tool])["ok"]
+        assert call(
+            "workflow.scopedRestrictionsSave",
+            **scope,
+            runId=revoked_run,
+            level="task",
+            expected=0,
+            denied=[tool],
+        )["ok"]
         hold_research = False
         research_release.set()
         wait_for(lambda: inspect_evidence(revoked_run)["state"] == "Paused")
         revoked = inspect_evidence(revoked_run)["attempts"][-1]
-        assert revoked["node_id"] == "research" and revoked["tokens"] == 50 and revoked["output"] is None
+        assert (
+            revoked["node_id"] == "research"
+            and revoked["tokens"] == 50
+            and revoked["output"] is None
+        )
         assert revoked["policy"]["restrictedCapability"] == tool
         assert revoked["policy"]["restrictedBy"] == ["task"]
         assert control_evidence(revoked_run, "cancel")["ok"]
         wait_for(lambda: sessions.workflows.owner is None)
         manuscript_before = call("story.manuscriptRead", **target, revision=None)["data"]
         fabricate_evidence = True
-        invalid_run = call("workflow.start", **(evidence_args | {"commandId": str(uuid4())}))["data"]["id"]
+        invalid_run = call("workflow.start", **(evidence_args | {"commandId": str(uuid4())}))[
+            "data"
+        ]["id"]
         wait_for(lambda: inspect_evidence(invalid_run)["state"] == "Failed")
         failed = inspect_evidence(invalid_run)["attempts"]
-        assert failed[-1]["node_id"] == "research" and failed[-1]["error"] == "MODEL_EVIDENCE_MISMATCH"
+        assert (
+            failed[-1]["node_id"] == "research" and failed[-1]["error"] == "MODEL_EVIDENCE_MISMATCH"
+        )
         assert failed[-1]["output"] is None and all(node["node_id"] != "review" for node in failed)
         assert call("story.manuscriptRead", **target, revision=None)["data"] == manuscript_before
         wait_for(lambda: sessions.workflows.owner is None)
         clean_evidence = True
-        clean_run = call("workflow.start", **(evidence_args | {
-            "commandId": str(uuid4()), "definition": research_plan["id"], "styleSkill": None,
-        }))["data"]["id"]
+        clean_run = call(
+            "workflow.start",
+            **(
+                evidence_args
+                | {
+                    "commandId": str(uuid4()),
+                    "definition": research_plan["id"],
+                    "styleSkill": None,
+                }
+            ),
+        )["data"]["id"]
         wait_for(lambda: inspect_evidence(clean_run)["state"] == "Reviewing")
         assert control_evidence(clean_run, "accept")["data"]["state"] == "Completed"
         gate_rows = call("runtime.performance", **scope, days=7)["data"]["rows"]
         assert sum(row["researchGateEvaluated"] for row in gate_rows) == 3
         assert sum(row["researchGatePassed"] for row in gate_rows) == 1
         assert call("story.manuscriptRead", **target, revision=None)["data"] == manuscript_before
-        applied = call("story.manuscriptSave", **target, expected=manuscript_before["revision"],
-                       content="Draft using the harbor register.", workflowId=clean_run)["data"]
+        applied = call(
+            "story.manuscriptSave",
+            **target,
+            expected=manuscript_before["revision"],
+            content="Draft using the harbor register.",
+            workflowId=clean_run,
+        )["data"]
         assert applied["provenance"]["manifest"]["knowledge_pack"] == {
-            "id": knowledge["id"], "version": 1, "name": "Harbor sources",
+            "id": knowledge["id"],
+            "version": 1,
+            "name": "Harbor sources",
         }
-        assert call("knowledge.save", **scope, id=knowledge["id"], expected=1, commandId=str(uuid4()),
-                    **(pack_fields | {"enabled": False}))["ok"]
-        assert call("story.manuscriptSave", **target, expected=applied["revision"],
-                    content="Stale suggested draft.", workflowId=clean_run)["error"] == "WORKFLOW_SOURCE_CHANGED"
+        assert call(
+            "knowledge.save",
+            **scope,
+            id=knowledge["id"],
+            expected=1,
+            commandId=str(uuid4()),
+            **(pack_fields | {"enabled": False}),
+        )["ok"]
+        assert (
+            call(
+                "story.manuscriptSave",
+                **target,
+                expected=applied["revision"],
+                content="Stale suggested draft.",
+                workflowId=clean_run,
+            )["error"]
+            == "WORKFLOW_SOURCE_CHANGED"
+        )
         wait_for(lambda: sessions.workflows.owner is None)
         budget_scope = {"projectId": scope["projectId"]}
         budget = call("budget.project.read", readonly=True, **budget_scope)["data"]
         limit = {"expected": budget["version"], "dailyTokens": budget["usedToday"]}
-        assert call("budget.project.save", readonly=True, **budget_scope, **limit)["error"] == "FORBIDDEN"
+        assert (
+            call("budget.project.save", readonly=True, **budget_scope, **limit)["error"]
+            == "FORBIDDEN"
+        )
         assert call("budget.project.save", **budget_scope, **limit)["ok"]
         count = len(calls)
-        limited_run = call("workflow.start", **(args | fork_scope | {
-            "id": fork_chapter["id"], "commandId": str(uuid4()),
-        }))["data"]["id"]
+        limited_run = call(
+            "workflow.start",
+            **(
+                args
+                | fork_scope
+                | {
+                    "id": fork_chapter["id"],
+                    "commandId": str(uuid4()),
+                }
+            ),
+        )["data"]["id"]
 
         def inspect_limited():
             return call("workflow.read", **fork_scope, runId=limited_run)["data"]
@@ -1130,14 +1905,27 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         assert len(calls) == count
         assert call("budget.global.save", expected=1, dailyTokens=None)["ok"]
         wait_for(lambda: sessions.workflows.owner is None)
-        def restrictions(where, level, expected, denied, *, readonly=False):
-            return call("workflow.restrictionsSave", **where, level=level, expected=expected,
-                        denied=denied, readonly=readonly)
 
-        assert restrictions(scope, "author", 0, ["generate_draft"], readonly=True)["error"] == "FORBIDDEN"
+        def restrictions(where, level, expected, denied, *, readonly=False):
+            return call(
+                "workflow.restrictionsSave",
+                **where,
+                level=level,
+                expected=expected,
+                denied=denied,
+                readonly=readonly,
+            )
+
+        assert (
+            restrictions(scope, "author", 0, ["generate_draft"], readonly=True)["error"]
+            == "FORBIDDEN"
+        )
         assert restrictions(scope, "author", 0, ["apply_canon"])["error"] == "INVALID_REQUEST"
         assert restrictions(fork_scope, "branch", 0, [])["ok"]
-        assert call("workflow.restrictionsRead", **(scope | {"branchId": str(uuid4())}))["error"] == "NOT_FOUND"
+        assert (
+            call("workflow.restrictionsRead", **(scope | {"branchId": str(uuid4())}))["error"]
+            == "NOT_FOUND"
+        )
         at_reservation, resume_reservation = Event(), Event()
         reserve = WorkflowStore.reserve
 
@@ -1156,7 +1944,9 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
                 assert restrictions(scope, "author", 0, ["generate_draft"])["ok"]
             finally:
                 resume_reservation.set()
-        wait_for(lambda: inspect_limited()["attempts"][-1]["error"] == "WORKFLOW_CAPABILITY_RESTRICTED")
+        wait_for(
+            lambda: inspect_limited()["attempts"][-1]["error"] == "WORKFLOW_CAPABILITY_RESTRICTED"
+        )
         assert inspect_limited()["state"] == "Paused"
         assert inspect_limited()["attempts"][-1]["policy"]["decision"] == "DENY"
         assert inspect_limited()["attempts"][-1]["policy"]["restrictedBy"] == ["author", "project"]
@@ -1171,37 +1961,82 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         scoped = {**fork_scope, "runId": limited_run}
         for level in ("workflow", "task"):
             change = {**scoped, "level": level, "expected": 0, "denied": ["generate_draft"]}
-            assert call("workflow.scopedRestrictionsSave", **change, readonly=True)["error"] == "FORBIDDEN"
-            assert call("workflow.scopedRestrictionsSave", **(change | scope))["error"] == "NOT_FOUND"
+            assert (
+                call("workflow.scopedRestrictionsSave", **change, readonly=True)["error"]
+                == "FORBIDDEN"
+            )
+            assert (
+                call("workflow.scopedRestrictionsSave", **(change | scope))["error"] == "NOT_FOUND"
+            )
             assert call("workflow.scopedRestrictionsSave", **change)["data"][level]["version"] == 1
         assert call("workflow.scopedRestrictionsRead", **(scoped | scope))["error"] == "NOT_FOUND"
         assert restrictions(fork_scope, "branch", 1, ["generate_draft"])["ok"]
-        for where, expected in ((fork_scope, {"generate_draft": ["branch", "workflow"]}), (scope, {})):
+        for where, expected in (
+            (fork_scope, {"generate_draft": ["branch", "workflow"]}),
+            (scope, {}),
+        ):
             catalog = call("workflow.catalog", **where, readonly=True)["data"]
-            selected_plan = next(item for item in catalog if item["id"] == inspect_limited()["definition"])
+            selected_plan = next(
+                item for item in catalog if item["id"] == inspect_limited()["definition"]
+            )
             assert selected_plan["restrictedCapabilities"] == expected
         assert restrictions(fork_scope, "branch", 2, [])["ok"]
         wait_for(lambda: sessions.workflows.owner is None)
         assert call("workflow.control", **controls, commandId=str(uuid4()))["ok"]
-        wait_for(lambda: inspect_limited()["attempts"][-1]["policy"].get("restrictedBy") == ["workflow", "task"])
+        wait_for(
+            lambda: (
+                inspect_limited()["attempts"][-1]["policy"].get("restrictedBy")
+                == ["workflow", "task"]
+            )
+        )
         assert inspect_limited()["state"] == "Paused"
         assert len(calls) == count
         for level in ("workflow", "task"):
-            assert call("workflow.scopedRestrictionsSave", **scoped, level=level, expected=1, denied=[])["ok"]
+            assert call(
+                "workflow.scopedRestrictionsSave", **scoped, level=level, expected=1, denied=[]
+            )["ok"]
         wait_for(lambda: sessions.workflows.owner is None)
         assert call("workflow.control", **controls, commandId=str(uuid4()))["ok"]
         wait_for(lambda: inspect_limited()["state"] == "Reviewing")
         assert len(calls) == count + 2
         assert call("budget.global.read")["data"]["usedToday"] == global_budget["usedToday"] + 100
         wait_for(lambda: sessions.workflows.owner is None)
-        assert call("story.save", **fork_scope, id=fork_chapter["id"], expected=1, commandId=str(uuid4()), draft={
-            "kind": "chapter", "title": "Revised fork chapter", "notes": "", "order": 1, "references": {},
-        })["ok"]
-        assert call("workflow.control", **(controls | {"action": "accept"}),
-                    commandId=str(uuid4()))["error"] == "CONFLICT"
-        initial = args | {"commandId": str(uuid4()), "initialDeniedCapabilities": ["review_draft", "generate_draft"]}
-        assert call("workflow.start", **(initial | {"initialDeniedCapabilities": ["apply_canon"]}))["error"] == "INVALID_REQUEST"
-        assert call("workflow.start", **(initial | {"initialDeniedCapabilities": ["review_style"]}))["error"] == "INVALID_REQUEST"
+        assert call(
+            "story.save",
+            **fork_scope,
+            id=fork_chapter["id"],
+            expected=1,
+            commandId=str(uuid4()),
+            draft={
+                "kind": "chapter",
+                "title": "Revised fork chapter",
+                "notes": "",
+                "order": 1,
+                "references": {},
+            },
+        )["ok"]
+        assert (
+            call("workflow.control", **(controls | {"action": "accept"}), commandId=str(uuid4()))[
+                "error"
+            ]
+            == "CONFLICT"
+        )
+        initial = args | {
+            "commandId": str(uuid4()),
+            "initialDeniedCapabilities": ["review_draft", "generate_draft"],
+        }
+        assert (
+            call("workflow.start", **(initial | {"initialDeniedCapabilities": ["apply_canon"]}))[
+                "error"
+            ]
+            == "INVALID_REQUEST"
+        )
+        assert (
+            call("workflow.start", **(initial | {"initialDeniedCapabilities": ["review_style"]}))[
+                "error"
+            ]
+            == "INVALID_REQUEST"
+        )
         submitted = call("workflow.start", **initial)
         assert submitted["ok"], submitted
         initial_run = submitted["data"]["id"]
@@ -1210,9 +2045,20 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         initial_policy = call("workflow.read", **started_scope)["data"]["attempts"][-1]["policy"]
         assert (initial_policy["decision"], initial_policy["restrictedBy"]) == ("DENY", ["task"])
         assert len(calls) == count + 2
-        assert call("workflow.scopedRestrictionsSave", **started_scope, level="task", expected=1, denied=[])["ok"]
-        assert call("workflow.start", **(initial | {"initialDeniedCapabilities": ["generate_draft", "review_draft"]}))["data"]["id"] == initial_run
-        assert call("workflow.scopedRestrictionsRead", **started_scope)["data"]["task"] == {"version": 2, "denied": []}
+        assert call(
+            "workflow.scopedRestrictionsSave", **started_scope, level="task", expected=1, denied=[]
+        )["ok"]
+        assert (
+            call(
+                "workflow.start",
+                **(initial | {"initialDeniedCapabilities": ["generate_draft", "review_draft"]}),
+            )["data"]["id"]
+            == initial_run
+        )
+        assert call("workflow.scopedRestrictionsRead", **started_scope)["data"]["task"] == {
+            "version": 2,
+            "denied": [],
+        }
         strict_style = args | {"requireNoStyleFindings": True, "commandId": str(uuid4())}
         assert call("workflow.start", **strict_style)["error"] == "INVALID_REQUEST"
         strict_style_run = call("workflow.start", **strict_style, autoPlan=True)["data"]["id"]
@@ -1230,16 +2076,29 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         candidate = (tmp_path / "restored-pack").resolve()
         restore(profile.root / "backups" / str(profile.author), UUID(str(snapshot)), candidate)
         with closing(connect(candidate / DATABASE)) as recovered:
-            assert recovered.execute("SELECT definition FROM workflow_runs WHERE id=?", (pending["id"],)).fetchone() == (custom["id"],)
-            assert recovered.execute("SELECT version,enabled FROM workflow_packs WHERE id=? ORDER BY version", (pack["id"],)).fetchall() == [(1, 1), (2, 0)]
-            assert recovered.execute("SELECT project_key,version,daily_tokens FROM workflow_budgets ORDER BY project_key").fetchall() == [
-                ("", 2, None), (scope["projectId"], 2, None),
+            assert recovered.execute(
+                "SELECT definition FROM workflow_runs WHERE id=?", (pending["id"],)
+            ).fetchone() == (custom["id"],)
+            assert recovered.execute(
+                "SELECT version,enabled FROM workflow_packs WHERE id=? ORDER BY version",
+                (pack["id"],),
+            ).fetchall() == [(1, 1), (2, 0)]
+            assert recovered.execute(
+                "SELECT project_key,version,daily_tokens FROM workflow_budgets ORDER BY project_key"
+            ).fetchall() == [
+                ("", 2, None),
+                (scope["projectId"], 2, None),
             ]
-            assert recovered.execute("SELECT version,denied FROM workflow_restrictions WHERE branch_id=?",
-                                     (fork_scope["branchId"],)).fetchone() == (3, "[]")
-            assert recovered.execute("SELECT level,version,denied FROM scoped_workflow_policy WHERE branch_id=? ORDER BY level",
-                                     (fork_scope["branchId"],)).fetchall() == [
-                ("task", 2, "[]"), ("workflow", 2, "[]"),
+            assert recovered.execute(
+                "SELECT version,denied FROM workflow_restrictions WHERE branch_id=?",
+                (fork_scope["branchId"],),
+            ).fetchone() == (3, "[]")
+            assert recovered.execute(
+                "SELECT level,version,denied FROM scoped_workflow_policy WHERE branch_id=? ORDER BY level",
+                (fork_scope["branchId"],),
+            ).fetchall() == [
+                ("task", 2, "[]"),
+                ("workflow", 2, "[]"),
             ]
     finally:
         release.set()

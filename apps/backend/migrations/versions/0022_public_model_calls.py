@@ -21,10 +21,14 @@ def upgrade() -> None:
         FOREIGN KEY(author_id,project_id) REFERENCES projects(author_id,id),
         FOREIGN KEY(project_id,branch_id) REFERENCES branches(project_id,id)
     )""")
-    op.execute("CREATE INDEX ix_public_model_scope ON public_model_calls(author_id,project_id,branch_id,started_at)")
+    op.execute(
+        "CREATE INDEX ix_public_model_scope ON public_model_calls(author_id,project_id,branch_id,started_at)"
+    )
 
 
 def downgrade() -> None:
-    if op.get_context().as_sql or op.get_bind().scalar(text("SELECT EXISTS(SELECT 1 FROM public_model_calls)")):
+    if op.get_context().as_sql or op.get_bind().scalar(
+        text("SELECT EXISTS(SELECT 1 FROM public_model_calls)")
+    ):
         raise RuntimeError("Restore a backup instead of discarding model call history.")
     op.drop_table("public_model_calls")

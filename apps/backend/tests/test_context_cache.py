@@ -30,8 +30,14 @@ def test_context_cache_reuses_only_identical_scoped_inputs(monkeypatch):
     second["manifest"]["omitted"].append({"test": True})
     assert read() == baseline and len(calls) == 1
     assert cache.stats(author, project, branch) == {
-        "capacity": 3, "entries": 1, "hits": 2, "misses": 1, "bypasses": 0,
-        "disabledBypasses": 0, "oversizeBypasses": 0, "evictions": 0,
+        "capacity": 3,
+        "entries": 1,
+        "hits": 2,
+        "misses": 1,
+        "bypasses": 0,
+        "disabledBypasses": 0,
+        "oversizeBypasses": 0,
+        "evictions": 0,
     }
     assert cache.stats(uuid4(), project, branch)["hits"] == 0
 
@@ -56,8 +62,14 @@ def test_disabled_cache_preserves_context_and_records_bypasses():
     baseline = chapter_context.compile_context(project, branch, [source], 4096)
     assert cache.compile(author, project, branch, [source], 4096, [], for_review=False) == baseline
     assert cache.stats(author, project, branch) == {
-        "capacity": 0, "entries": 0, "hits": 0, "misses": 0, "bypasses": 1,
-        "disabledBypasses": 1, "oversizeBypasses": 0, "evictions": 0,
+        "capacity": 0,
+        "entries": 0,
+        "hits": 0,
+        "misses": 0,
+        "bypasses": 1,
+        "disabledBypasses": 1,
+        "oversizeBypasses": 0,
+        "evictions": 0,
     }
     cache.configure(2)
     assert cache.compile(author, project, branch, [source], 4096, [], for_review=False) == baseline
@@ -74,8 +86,10 @@ def test_cache_pressure_is_attributed_to_the_evicted_branch():
         cache.compile(author, project, branch, [source], 4096, [], for_review=False)
     assert cache.stats(author, project, first)["evictions"] == 1
     assert cache.stats(author, project, second)["evictions"] == 0
-    sources = [ResearchSource(uuid4(), 1, "2026-01-01", "Harbor", "Register", "Harbor hours", 90)
-               for _ in range(65)]
+    sources = [
+        ResearchSource(uuid4(), 1, "2026-01-01", "Harbor", "Register", "Harbor hours", 90)
+        for _ in range(65)
+    ]
     result = cache.compile(author, project, second, sources, 8192, [], for_review=False)
     assert result == chapter_context.compile_context(project, second, sources, 8192)
     assert cache.stats(author, project, second)["oversizeBypasses"] == 1

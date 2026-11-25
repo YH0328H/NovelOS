@@ -3,6 +3,7 @@ from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -60,7 +61,7 @@ def test_workspace_authorization_idempotency_versions_and_restore(tmp_path: Path
     token, _ = sessions.issue("main", None)
     other, _ = sessions.issue("second", None)
 
-    def rpc(op: str, window: str = "main", credential: str = token, **kwargs: object):
+    def rpc(op: str, window: Any = "main", credential: Any = token, **kwargs: Any) -> Any:
         return _request(
             sessions,
             {
@@ -146,14 +147,14 @@ def test_workspace_authorization_idempotency_versions_and_restore(tmp_path: Path
     assert rpc("draft.save", **{**first, "content": "different"})["error"] == "CONFLICT"
     assert rpc("draft.snapshot", **scope, commandId=str(uuid4()), expected=1)["ok"]
 
-    def racing(args: tuple[str, str]) -> dict[str, object]:
+    def racing(args: tuple[str, str]) -> dict[str, Any]:
         return rpc(
             "draft.save", *args, **scope, commandId=str(uuid4()), expected=2, content="later"
         )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(racing, [("main", token), ("second", other)]))
-    assert sorted(result["ok"] for result in results) == [False, True]
+    assert sorted(bool(result["ok"]) for result in results) == [False, True]
     assert next(result["error"] for result in results if not result["ok"]) == "CONFLICT"
 
     root = profile.root / "authors" / str(profile.author)

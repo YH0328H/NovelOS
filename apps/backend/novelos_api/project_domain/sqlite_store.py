@@ -345,24 +345,46 @@ class _Store:
         params = _scope(*scope)
         boundary = ""
         if before is not None:
-            at = self._session.scalar(text("""SELECT created_at FROM protected_proposals
+            at = self._session.scalar(
+                text("""SELECT created_at FROM protected_proposals
                 WHERE author_id=:a AND project_id=:p AND branch_id=:b AND id=:before"""),
-                {**params, "before": str(before)})
+                {**params, "before": str(before)},
+            )
             if at is None:
                 raise NotFound()
             boundary = "AND (p.created_at,p.id)<(:at,:before)"
             params.update(at=at, before=str(before))
         batches = self._has_batches()
-        kind = "CASE WHEN EXISTS (SELECT 1 FROM proposal_batches WHERE leader=p.id) THEN 'batch' ELSE p.target END" if batches else "p.target"
-        exclude = "AND NOT EXISTS (SELECT 1 FROM proposal_batches WHERE member=p.id)" if batches else ""
-        title = "json_extract(p.subject_json,'$.title')" if _has_entity_canon(self._session) else "NULL"
-        pending = "AND d.state IN ('Submitted','Reviewing','Approved')" if queue == "pending" else ""
-        rows = self._session.execute(text(f"""SELECT p.id,{kind} AS target,{title} AS title,
+        kind = (
+            "CASE WHEN EXISTS (SELECT 1 FROM proposal_batches WHERE leader=p.id) THEN 'batch' ELSE p.target END"
+            if batches
+            else "p.target"
+        )
+        exclude = (
+            "AND NOT EXISTS (SELECT 1 FROM proposal_batches WHERE member=p.id)" if batches else ""
+        )
+        title = (
+            "json_extract(p.subject_json,'$.title')" if _has_entity_canon(self._session) else "NULL"
+        )
+        pending = (
+            "AND d.state IN ('Submitted','Reviewing','Approved')" if queue == "pending" else ""
+        )
+        rows = (
+            self._session.execute(
+                text(f"""SELECT p.id,{kind} AS target,{title} AS title,
             d.state,d.at AS updatedAt FROM protected_proposals p JOIN proposal_decisions d
             ON d.proposal_id=p.id AND d.sequence=(SELECT max(sequence) FROM proposal_decisions WHERE proposal_id=p.id)
             WHERE p.author_id=:a AND p.project_id=:p AND p.branch_id=:b {exclude} {boundary} {pending}
-            ORDER BY p.created_at DESC,p.id DESC LIMIT 41"""), params).mappings().all()
-        return {"items": [dict(row) for row in rows[:40]], "next": rows[39].id if len(rows) > 40 else None}
+            ORDER BY p.created_at DESC,p.id DESC LIMIT 41"""),
+                params,
+            )
+            .mappings()
+            .all()
+        )
+        return {
+            "items": [dict(row) for row in rows[:40]],
+            "next": rows[39].id if len(rows) > 40 else None,
+        }
 
     def decisions(self, proposal_id: str) -> list[Decision]:
         rows = self._session.execute(
@@ -549,9 +571,15 @@ class _Store:
         return [RevisionInfo(row.version, row.sha256, row.created_at) for row in rows]
 
     def assets(self, author: UUID, project: UUID, branch: UUID) -> list[AssetInfo]:
-        has_provenance = self._session.scalar(text("""SELECT 1 FROM pragma_table_info('ordinary_revisions')
-            WHERE name='provenance'"""))
-        name = "CASE WHEN json_valid(provenance) THEN json_extract(provenance,'$.name') END" if has_provenance else "NULL"
+        has_provenance = self._session.scalar(
+            text("""SELECT 1 FROM pragma_table_info('ordinary_revisions')
+            WHERE name='provenance'""")
+        )
+        name = (
+            "CASE WHEN json_valid(provenance) THEN json_extract(provenance,'$.name') END"
+            if has_provenance
+            else "NULL"
+        )
         rows = self._session.execute(
             text(f"""SELECT object_id, version, sha256, created_at,{name} AS name
             FROM ordinary_revisions r WHERE author_id=:a AND project_id=:p AND branch_id=:b
@@ -561,7 +589,9 @@ class _Store:
             _scope(author, project, branch),
         )
         return [
-            AssetInfo(row.object_id, RevisionInfo(row.version, row.sha256, row.created_at), row.name)
+            AssetInfo(
+                row.object_id, RevisionInfo(row.version, row.sha256, row.created_at), row.name
+            )
             for row in rows
         ]
 

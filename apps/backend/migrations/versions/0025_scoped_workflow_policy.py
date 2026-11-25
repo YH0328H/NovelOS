@@ -22,6 +22,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_context().as_sql or op.get_bind().scalar(text("SELECT EXISTS(SELECT 1 FROM scoped_workflow_policy)")):
+    if op.get_context().as_sql or op.get_bind().scalar(
+        text("SELECT EXISTS(SELECT 1 FROM scoped_workflow_policy)")
+    ):
         raise RuntimeError("Restore a backup instead of discarding scoped workflow policy.")
     op.drop_table("scoped_workflow_policy")

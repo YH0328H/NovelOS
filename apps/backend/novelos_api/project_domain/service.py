@@ -185,7 +185,9 @@ class ProjectStateManager:
                 raise NotFound()
             return store.proposal_ids(scope)
 
-    def read_proposal_queue(self, principal: Principal, grant: Grant, queue: object, before: UUID | None) -> dict:
+    def read_proposal_queue(
+        self, principal: Principal, grant: Grant, queue: object, before: UUID | None
+    ) -> dict:
         scope = self._proposal_scope(principal, grant, Command.READ_PROPOSAL)
         if queue not in ("pending", "all"):
             raise ValueError("Unknown approval queue")

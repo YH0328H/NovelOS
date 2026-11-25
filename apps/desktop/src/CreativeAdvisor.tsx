@@ -40,21 +40,67 @@ export function CreativeAdvisor({ scope }: { scope: Scope }) {
     }
   }
 
-  return <section aria-label="创作顾问" aria-busy={busy}>
-    <h2>创作顾问</h2>
-    <form className="story-history" onSubmit={(event) => { event.preventDefault(); void consult(); }}>
-      <label>咨询内容<textarea rows={8} required maxLength={10000} disabled={busy} value={question}
-        onChange={(event) => setQuestion(event.currentTarget.value)} /></label>
-      <button disabled={busy || !question.trim()}>发起私密咨询</button>
-    </form>
-    {busy && <p role="status">顾问正在分析…</p>}
-    {error && <p role="alert">{error}</p>}
-    {advice && <section aria-label="顾问回复" className="story-history">
-      <p>当前会话私密回复 · {advice.trace.model}</p>
-      <h3>顾问观点</h3><p>{advice.perspective}</p>
-      {!!advice.alternatives.length && <><h3>可选方向</h3><ul>{advice.alternatives.map((item, i) => <li key={i}>{item}</li>)}</ul></>}
-      {!!advice.questions.length && <><h3>待考虑的问题</h3><ul>{advice.questions.map((item, i) => <li key={i}>{item}</li>)}</ul></>}
-      <button type="button" onClick={() => { setQuestion(''); setAdvice(undefined); }}>清除咨询</button>
-    </section>}
-  </section>;
+  return (
+    <section aria-label="创作顾问" aria-busy={busy}>
+      <h2>创作顾问</h2>
+      <form
+        className="story-history"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void consult();
+        }}
+      >
+        <label>
+          咨询内容
+          <textarea
+            rows={8}
+            required
+            maxLength={10000}
+            disabled={busy}
+            value={question}
+            onChange={(event) => setQuestion(event.currentTarget.value)}
+          />
+        </label>
+        <button disabled={busy || !question.trim()}>发起私密咨询</button>
+      </form>
+      {busy && <p role="status">顾问正在分析…</p>}
+      {error && <p role="alert">{error}</p>}
+      {advice && (
+        <section aria-label="顾问回复" className="story-history">
+          <p>当前会话私密回复 · {advice.trace.model}</p>
+          <h3>顾问观点</h3>
+          <p>{advice.perspective}</p>
+          {!!advice.alternatives.length && (
+            <>
+              <h3>可选方向</h3>
+              <ul>
+                {advice.alternatives.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {!!advice.questions.length && (
+            <>
+              <h3>待考虑的问题</h3>
+              <ul>
+                {advice.questions.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setQuestion('');
+              setAdvice(undefined);
+            }}
+          >
+            清除咨询
+          </button>
+        </section>
+      )}
+    </section>
+  );
 }

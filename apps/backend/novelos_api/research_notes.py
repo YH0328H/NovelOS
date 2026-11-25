@@ -137,11 +137,18 @@ def _decode_revision(payload: str, digest: str) -> tuple[ResearchNote, Assessmen
             Assessment.parse(fields.pop("assessment")) if "assessment" in fields else Assessment()
         )
         origins = fields.pop("origins", [])
-        if not isinstance(origins, list) or len(origins) > 2 or any(
-            not isinstance(ref, dict) or ref.keys() != {"id", "version"}
-            or not isinstance(ref["id"], str) or str(UUID(ref["id"])) != ref["id"]
-            or type(ref["version"]) is not int or ref["version"] < 1
-            for ref in origins
+        if (
+            not isinstance(origins, list)
+            or len(origins) > 2
+            or any(
+                not isinstance(ref, dict)
+                or ref.keys() != {"id", "version"}
+                or not isinstance(ref["id"], str)
+                or str(UUID(ref["id"])) != ref["id"]
+                or type(ref["version"]) is not int
+                or ref["version"] < 1
+                for ref in origins
+            )
         ):
             raise ValueError("Invalid research origins")
         return ResearchNote.parse(fields), assessment, origins
@@ -169,8 +176,10 @@ def research_terms(text_hint: str) -> tuple[str, str]:
             terms.extend(part[start : start + 3] for start in range(min(len(part) - 2, 16)))
         elif len(part) >= 3:
             terms.append(part[:48])
-    return (' OR '.join(f'"{key}"' for key in list(dict.fromkeys(terms))[:16]),
-            dumps(list(dict.fromkeys(short))[:12], ensure_ascii=False))
+    return (
+        " OR ".join(f'"{key}"' for key in list(dict.fromkeys(terms))[:16]),
+        dumps(list(dict.fromkeys(short))[:12], ensure_ascii=False),
+    )
 
 
 SHORT_RESEARCH_MATCH = """EXISTS(SELECT 1 FROM json_each(:short_terms) term
@@ -195,7 +204,8 @@ def verified_references(
     ):
         return []
     pack_index = db.scalar(text("SELECT 1 FROM sqlite_master WHERE name='knowledge_pack_members'"))
-    pack_join = """LEFT JOIN (
+    pack_join = (
+        """LEFT JOIN (
         SELECT m.note_id,m.note_version,p.id,p.version,
             row_number() OVER(PARTITION BY m.note_id,m.note_version ORDER BY p.id) AS priority
         FROM knowledge_pack_members m JOIN knowledge_packs p
@@ -205,8 +215,15 @@ def verified_references(
             AND NOT EXISTS(SELECT 1 FROM knowledge_packs h
                 WHERE (h.author_id,h.project_id,h.branch_id,h.id)=(p.author_id,p.project_id,p.branch_id,p.id)
                     AND h.version>p.version)
-    ) pack ON pack.note_id=r.id AND pack.note_version=r.version AND pack.priority=1""" if pack_index else ""
-    pack_fields = "pack.id AS pack_id,pack.version AS pack_version" if pack_index else "NULL AS pack_id,NULL AS pack_version"
+    ) pack ON pack.note_id=r.id AND pack.note_version=r.version AND pack.priority=1"""
+        if pack_index
+        else ""
+    )
+    pack_fields = (
+        "pack.id AS pack_id,pack.version AS pack_version"
+        if pack_index
+        else "NULL AS pack_id,NULL AS pack_version"
+    )
     rows = db.execute(
         text(f"""WITH ranked AS ({ranked_research_sql(query)}),
         candidates AS (
@@ -233,7 +250,14 @@ def verified_references(
         },
     )
     return [
-        (row.id, row.version, row.at, *decode_record(row.payload, row.checksum), row.pack_id, row.pack_version)
+        (
+            row.id,
+            row.version,
+            row.at,
+            *decode_record(row.payload, row.checksum),
+            row.pack_id,
+            row.pack_version,
+        )
         for row in rows
     ]
 
@@ -293,15 +317,22 @@ class ResearchStorage:
             return self._append(db, params, command, identifier, expected, note, None)
 
     def refresh_access(
-        self, principal: Principal, grant: Grant, command: UUID, identifier: UUID,
-        expected: int, accessed: object,
+        self,
+        principal: Principal,
+        grant: Grant,
+        command: UUID,
+        identifier: UUID,
+        expected: int,
+        accessed: object,
     ) -> dict[str, object]:
         with self._db.session() as db, db.begin():
             db.execute(text("BEGIN IMMEDIATE"))
             params = self._scope(db, principal, grant, write=True)
-            row = db.execute(text(f"""SELECT payload,checksum FROM research_revisions
+            row = db.execute(
+                text(f"""SELECT payload,checksum FROM research_revisions
                 WHERE {_SCOPE} AND id=:id AND version=:version"""),
-                {**params, "id": str(identifier), "version": expected}).first()
+                {**params, "id": str(identifier), "version": expected},
+            ).first()
             if row is None:
                 self._head(db, params, identifier)
                 raise Conflict()
@@ -418,8 +449,7 @@ class ResearchStorage:
     @staticmethod
     def _merge_note(left: ResearchNote, right: ResearchNote) -> ResearchNote | None:
         # A shared URL alone does not establish identical editions or authorship.
-        if (left.excerpt == right.excerpt
-                or replace(left, excerpt=right.excerpt) != right):
+        if left.excerpt == right.excerpt or replace(left, excerpt=right.excerpt) != right:
             return None
         excerpt = f"{left.excerpt}\n\n{right.excerpt}"
         if len(excerpt) > _LIMITS["excerpt"]:
@@ -480,8 +510,10 @@ class ResearchStorage:
                 differences = {
                     field: {"selected": left, "candidate": right}
                     for field in ("creator", "published")
-                    if note.url and candidate.url == note.url
-                    and (left := getattr(note, field)) and (right := getattr(candidate, field))
+                    if note.url
+                    and candidate.url == note.url
+                    and (left := getattr(note, field))
+                    and (right := getattr(candidate, field))
                     and left != right
                 }
                 matches.append(
@@ -509,8 +541,15 @@ class ResearchStorage:
                 "hasMore": len(rows) > 20,
             }
 
-    def review_queue(self, principal: Principal, grant: Grant, category: object,
-                     after: UUID | None, *, pack: tuple[UUID, int] | None = None) -> dict:
+    def review_queue(
+        self,
+        principal: Principal,
+        grant: Grant,
+        category: object,
+        after: UUID | None,
+        *,
+        pack: tuple[UUID, int] | None = None,
+    ) -> dict:
         if not isinstance(category, str) or category not in _REVIEW_FILTERS:
             raise ValueError("Unknown research review category")
         if category == "revision_changed" and pack is None:
@@ -523,8 +562,13 @@ class ResearchStorage:
             membership, pinned = "", "NULL"
             if pack is not None:
                 params.update(pack=str(pack[0]), pack_version=pack[1])
-                if not db.scalar(text("SELECT 1 FROM sqlite_master WHERE name='knowledge_packs'")) or not db.scalar(
-                    text(f"SELECT 1 FROM knowledge_packs WHERE {_SCOPE} AND id=:pack AND version=:pack_version"), params,
+                if not db.scalar(
+                    text("SELECT 1 FROM sqlite_master WHERE name='knowledge_packs'")
+                ) or not db.scalar(
+                    text(
+                        f"SELECT 1 FROM knowledge_packs WHERE {_SCOPE} AND id=:pack AND version=:pack_version"
+                    ),
+                    params,
                 ):
                     raise NotFound()
                 membership = """JOIN knowledge_pack_members member ON member.author_id=:author
@@ -532,7 +576,9 @@ class ResearchStorage:
                     AND member.pack_version=:pack_version AND member.note_id=r.id"""
                 pinned = "member.note_version"
             predicate = _REVIEW_FILTERS[category]
-            rows = db.execute(text(f"""WITH current AS (
+            rows = (
+                db.execute(
+                    text(f"""WITH current AS (
                 SELECT id,version,payload,checksum,at,
                     coalesce(json_extract(payload,'$.assessment.status'),'Provisional') AS status,
                     json_extract(payload,'$.creator') AS creator,
@@ -549,18 +595,36 @@ class ResearchStorage:
                     coalesce(json_extract(payload,'$.assessment.status'),'Provisional')<>'Deprecated')
             ) SELECT r.*,{pinned} AS pinned_version FROM current r {membership}
             WHERE r.id>:after AND ({predicate})
-            ORDER BY r.id LIMIT 21"""), {
-                **params, "after": str(after) if after else "", "cutoff": cutoff,
-                "include_deprecated": category in ("deprecated", "revision_changed"),
-            }).mappings().all()
+            ORDER BY r.id LIMIT 21"""),
+                    {
+                        **params,
+                        "after": str(after) if after else "",
+                        "cutoff": cutoff,
+                        "include_deprecated": category in ("deprecated", "revision_changed"),
+                    },
+                )
+                .mappings()
+                .all()
+            )
             items = []
             for row in rows[:20]:
                 note, assessment = decode_record(row.payload, row.checksum)
-                items.append({"id": row.id, "version": row.version, "title": note.title,
-                              "status": assessment.status, "source": note.source,
-                              "accessed": note.accessed, **({"pinnedVersion": row.pinned_version} if pack else {})})
-            return {"items": items, "next": rows[19].id if len(rows) > 20 else None,
-                    "cutoff": cutoff if category == "stale" else None}
+                items.append(
+                    {
+                        "id": row.id,
+                        "version": row.version,
+                        "title": note.title,
+                        "status": assessment.status,
+                        "source": note.source,
+                        "accessed": note.accessed,
+                        **({"pinnedVersion": row.pinned_version} if pack else {}),
+                    }
+                )
+            return {
+                "items": items,
+                "next": rows[19].id if len(rows) > 20 else None,
+                "cutoff": cutoff if category == "stale" else None,
+            }
 
     def retire_duplicate(
         self,
@@ -607,20 +671,44 @@ class ResearchStorage:
                     raise Conflict()
             return self._append(db, params, command, discard, expected, note, assessment)
 
-    def split(self, principal: Principal, grant: Grant, command: UUID, identifier: UUID,
-              expected: int, boundary: int, titles: object) -> dict:
-        if not isinstance(titles, list) or len(titles) != 2 or any(
-            not isinstance(title, str) or not 1 <= len(title.strip()) <= _LIMITS["title"]
-            or not title.strip().isprintable() for title in titles
-        ) or titles[0].strip() == titles[1].strip():
+    def split(
+        self,
+        principal: Principal,
+        grant: Grant,
+        command: UUID,
+        identifier: UUID,
+        expected: int,
+        boundary: int,
+        titles: object,
+    ) -> dict:
+        if (
+            not isinstance(titles, list)
+            or len(titles) != 2
+            or any(
+                not isinstance(title, str)
+                or not 1 <= len(title.strip()) <= _LIMITS["title"]
+                or not title.strip().isprintable()
+                for title in titles
+            )
+            or titles[0].strip() == titles[1].strip()
+        ):
             raise ValueError("Provide two distinct research titles")
         with self._db.session() as db, db.begin():
             db.execute(text("BEGIN IMMEDIATE"))
             params = self._scope(db, principal, grant, write=True)
-            source = db.execute(text(f"""SELECT * FROM research_revisions
-                WHERE {_SCOPE} AND id=:id AND version=:version"""), {
-                    **params, "id": str(identifier), "version": expected,
-                }).mappings().first()
+            source = (
+                db.execute(
+                    text(f"""SELECT * FROM research_revisions
+                WHERE {_SCOPE} AND id=:id AND version=:version"""),
+                    {
+                        **params,
+                        "id": str(identifier),
+                        "version": expected,
+                    },
+                )
+                .mappings()
+                .first()
+            )
             if source is None:
                 raise NotFound()
             note, assessment = decode_record(source.payload, source.checksum)
@@ -631,18 +719,37 @@ class ResearchStorage:
             segments = (note.excerpt[:boundary].strip(), note.excerpt[boundary:].strip())
             if not all(segments):
                 raise ValueError("Both excerpts must contain evidence")
-            parts = [self._append(db, params, uuid5(command, f"research-split:{index}"), None,
-                                  0, replace(note, title=title.strip(), excerpt=part),
-                                  Assessment(rationale=f"Split part {index + 1} from {identifier} v{expected}"),
-                                  origins=[{"id": str(identifier), "version": expected}])
-                     for index, (title, part) in enumerate(zip(titles, segments, strict=True))]
-            status = Assessment(ResearchStatus.DEPRECATED, assessment.confidence,
-                                f"Split into {parts[0]['id']} and {parts[1]['id']}")
+            parts = [
+                self._append(
+                    db,
+                    params,
+                    uuid5(command, f"research-split:{index}"),
+                    None,
+                    0,
+                    replace(note, title=title.strip(), excerpt=part),
+                    Assessment(rationale=f"Split part {index + 1} from {identifier} v{expected}"),
+                    origins=[{"id": str(identifier), "version": expected}],
+                )
+                for index, (title, part) in enumerate(zip(titles, segments, strict=True))
+            ]
+            status = Assessment(
+                ResearchStatus.DEPRECATED,
+                assessment.confidence,
+                f"Split into {parts[0]['id']} and {parts[1]['id']}",
+            )
             original = self._append(db, params, command, identifier, expected, note, status)
             return {"original": original, "parts": parts}
 
-    def merge(self, principal: Principal, grant: Grant, command: UUID, identifier: UUID,
-              expected: int, other: UUID, other_version: int) -> dict:
+    def merge(
+        self,
+        principal: Principal,
+        grant: Grant,
+        command: UUID,
+        identifier: UUID,
+        expected: int,
+        other: UUID,
+        other_version: int,
+    ) -> dict:
         if identifier == other:
             raise ValueError("Choose two distinct records")
         with self._db.session() as db, db.begin():
@@ -650,10 +757,15 @@ class ResearchStorage:
             params = self._scope(db, principal, grant, write=True)
 
             def load(key: UUID, version: int) -> tuple[ResearchNote, Assessment]:
-                row = db.execute(text(f"""SELECT payload,checksum FROM research_revisions
-                    WHERE {_SCOPE} AND id=:id AND version=:version"""), {
-                        **params, "id": str(key), "version": version,
-                    }).one_or_none()
+                row = db.execute(
+                    text(f"""SELECT payload,checksum FROM research_revisions
+                    WHERE {_SCOPE} AND id=:id AND version=:version"""),
+                    {
+                        **params,
+                        "id": str(key),
+                        "version": version,
+                    },
+                ).one_or_none()
                 if row is None:
                     raise NotFound()
                 return decode_record(row.payload, row.checksum)
@@ -661,20 +773,46 @@ class ResearchStorage:
             left, left_state = load(identifier, expected)
             right, right_state = load(other, other_version)
             combined = self._merge_note(left, right)
-            if combined is None or ResearchStatus.DEPRECATED in (left_state.status, right_state.status):
+            if combined is None or ResearchStatus.DEPRECATED in (
+                left_state.status,
+                right_state.status,
+            ):
                 raise Conflict()
             reference = f"{identifier}:{expected}:{other}:{other_version}"
-            merged = self._append(db, params, uuid5(command, f"research-merge:{reference}"),
-                                  None, 0, combined, Assessment(rationale=(
-                                      f"Merged from {identifier} v{expected} and {other} v{other_version}"
-                                  )), origins=[{"id": str(identifier), "version": expected},
-                                               {"id": str(other), "version": other_version}])
+            merged = self._append(
+                db,
+                params,
+                uuid5(command, f"research-merge:{reference}"),
+                None,
+                0,
+                combined,
+                Assessment(
+                    rationale=(f"Merged from {identifier} v{expected} and {other} v{other_version}")
+                ),
+                origins=[
+                    {"id": str(identifier), "version": expected},
+                    {"id": str(other), "version": other_version},
+                ],
+            )
             marker = f"Merged into {merged['id']} from {identifier} v{expected} and {other} v{other_version}"
-            target = self._append(db, params, command, identifier, expected, left,
-                                  Assessment(ResearchStatus.DEPRECATED, left_state.confidence, marker))
-            self._append(db, params, uuid5(command, f"research-merge-retire:{reference}"),
-                         other, other_version, right,
-                         Assessment(ResearchStatus.DEPRECATED, right_state.confidence, marker))
+            target = self._append(
+                db,
+                params,
+                command,
+                identifier,
+                expected,
+                left,
+                Assessment(ResearchStatus.DEPRECATED, left_state.confidence, marker),
+            )
+            self._append(
+                db,
+                params,
+                uuid5(command, f"research-merge-retire:{reference}"),
+                other,
+                other_version,
+                right,
+                Assessment(ResearchStatus.DEPRECATED, right_state.confidence, marker),
+            )
             return {"original": target, "merged": merged}
 
     def _append(
@@ -694,11 +832,15 @@ class ResearchStorage:
             values["assessment"] = asdict(assessment)
         legacy_digest = None
         if origins:
-            legacy_digest = checksum(dumps(values, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+            legacy_digest = checksum(
+                dumps(values, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            )
         elif identifier is not None:
-            parent = db.execute(text(f"""SELECT payload,checksum FROM research_revisions
+            parent = db.execute(
+                text(f"""SELECT payload,checksum FROM research_revisions
                 WHERE {_SCOPE} AND id=:id AND version=:version"""),
-                {**params, "id": str(identifier), "version": expected}).first()
+                {**params, "id": str(identifier), "version": expected},
+            ).first()
             if parent is not None:
                 _, _, origins = _decode_revision(parent.payload, parent.checksum)
         if origins:
@@ -780,15 +922,35 @@ class ResearchStorage:
                 raise NotFound()
             return self._view(row)
 
-    def derivatives(self, principal: Principal, grant: Grant, identifier: UUID, version: int,
-                    after: UUID | None, *, current_candidates: bool = False) -> dict:
+    def derivatives(
+        self,
+        principal: Principal,
+        grant: Grant,
+        identifier: UUID,
+        version: int,
+        after: UUID | None,
+        *,
+        current_candidates: bool = False,
+    ) -> dict:
         with self._db.session() as db, db.begin():
             db.execute(text("BEGIN"))
-            params = {**self._scope(db, principal, grant, write=False), "id": str(identifier),
-                      "version": version, "after": str(after) if after else "", "current": current_candidates}
-            if not db.scalar(text(f"SELECT 1 FROM research_revisions WHERE {_SCOPE} AND id=:id AND version=:version"), params):
+            params = {
+                **self._scope(db, principal, grant, write=False),
+                "id": str(identifier),
+                "version": version,
+                "after": str(after) if after else "",
+                "current": current_candidates,
+            }
+            if not db.scalar(
+                text(
+                    f"SELECT 1 FROM research_revisions WHERE {_SCOPE} AND id=:id AND version=:version"
+                ),
+                params,
+            ):
                 raise NotFound()
-            rows = db.execute(text(f"""SELECT r.* FROM research_revisions r
+            rows = (
+                db.execute(
+                    text(f"""SELECT r.* FROM research_revisions r
                 WHERE {_SCOPE} AND r.id>:after
                 AND ((NOT :current AND r.version=1) OR (:current
                     AND coalesce(json_extract(r.payload,'$.assessment.status'),'Provisional')<>'Deprecated'
@@ -801,17 +963,34 @@ class ResearchStorage:
                     AND origin.branch_id=r.branch_id AND origin.id=r.id AND origin.version=1
                     AND json_extract(ref.value,'$.id')=:id
                     AND (:current OR json_extract(ref.value,'$.version')=:version))
-                ORDER BY r.id LIMIT 21"""), params).mappings().all()
+                ORDER BY r.id LIMIT 21"""),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
             items = []
             for row in rows[:20]:
                 note, assessment = decode_record(row.payload, row.checksum)
-                items.append({"id": row.id, "version": row.version, "title": note.title,
-                              "status": assessment.status})
+                items.append(
+                    {
+                        "id": row.id,
+                        "version": row.version,
+                        "title": note.title,
+                        "status": assessment.status,
+                    }
+                )
             return {"items": items, "next": rows[19].id if len(rows) > 20 else None}
 
     def search(
-        self, principal: Principal, grant: Grant, query: object, after: UUID | None,
-        *, include_coverage: bool = False, pack: tuple[UUID, int] | None = None,
+        self,
+        principal: Principal,
+        grant: Grant,
+        query: object,
+        after: UUID | None,
+        *,
+        include_coverage: bool = False,
+        pack: tuple[UUID, int] | None = None,
         verified_only: bool = False,
     ) -> list[dict[str, object]] | dict[str, object]:
         if not isinstance(query, str) or len(query) > 160 or "\0" in query:
@@ -824,9 +1003,14 @@ class ResearchStorage:
             membership = ""
             if pack is not None:
                 args: dict[str, object] = {**params, "pack": str(pack[0]), "pack_version": pack[1]}
-                if not db.scalar(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_packs'")) or not db.scalar(
+                if not db.scalar(
+                    text(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_packs'"
+                    )
+                ) or not db.scalar(
                     text("""SELECT 1 FROM knowledge_packs WHERE author_id=:author AND project_id=:project
-                        AND branch_id=:branch AND id=:pack AND version=:pack_version"""), args,
+                        AND branch_id=:branch AND id=:pack AND version=:pack_version"""),
+                    args,
                 ):
                     raise NotFound()
                 params = args
@@ -869,14 +1053,22 @@ class ResearchStorage:
                 "verified_only": verified_only,
             }
             rows = db.execute(
-                text(f"SELECT r.* {matching} AND r.id>:after ORDER BY r.id LIMIT 20"), args,
+                text(f"SELECT r.* {matching} AND r.id>:after ORDER BY r.id LIMIT 20"),
+                args,
             ).mappings()
             items = [self._view(row) for row in rows]
             if not include_coverage:
                 return items
             coverage = None
             if (needle or pack is not None or verified_only) and after is None:
-                coverage = dict(db.execute(text(f"""SELECT count(*) AS matches,
+                coverage = dict(
+                    db.execute(
+                        text(f"""SELECT count(*) AS matches,
                     count(CASE WHEN json_extract(r.payload,'$.assessment.status')='Verified' THEN 1 END) AS verified
-                    {matching}"""), args).mappings().one())
+                    {matching}"""),
+                        args,
+                    )
+                    .mappings()
+                    .one()
+                )
             return {"items": items, "coverage": coverage}

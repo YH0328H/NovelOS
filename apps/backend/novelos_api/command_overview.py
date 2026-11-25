@@ -48,19 +48,36 @@ def overview(db: Database, principal: Principal, running: str | None) -> list[di
         return [{**dict(row), "archived": bool(row.archived)} for row in rows]
 
 
-def model_calls(db: Database, principal: Principal, grant: Grant, before: UUID | None,
-                preview_id: UUID | None = None) -> dict:
+def model_calls(
+    db: Database,
+    principal: Principal,
+    grant: Grant,
+    before: UUID | None,
+    preview_id: UUID | None = None,
+) -> dict:
     principal.require(grant)
-    if grant.command is not Command.READ_RUNTIME_PERFORMANCE or grant.project_id is None or grant.branch_id is None:
+    if (
+        grant.command is not Command.READ_RUNTIME_PERFORMANCE
+        or grant.project_id is None
+        or grant.branch_id is None
+    ):
         raise Forbidden()
     scope = {
-        "author": str(principal.author_id), "project": str(grant.project_id), "branch": str(grant.branch_id),
+        "author": str(principal.author_id),
+        "project": str(grant.project_id),
+        "branch": str(grant.branch_id),
     }
     match_scope = "author_id=:author AND project_id=:project AND branch_id=:branch"
     with db.session() as session:
         session.execute(text("BEGIN"))
-        if session.scalar(text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
-            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""), scope) is None:
+        if (
+            session.scalar(
+                text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
+            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""),
+                scope,
+            )
+            is None
+        ):
             raise NotFound()
         if not session.scalar(text("SELECT 1 FROM sqlite_master WHERE name='public_model_calls'")):
             if before is not None or preview_id is not None:
@@ -68,32 +85,52 @@ def model_calls(db: Database, principal: Principal, grant: Grant, before: UUID |
             return {"items": [], "next": None}
         if preview_id is not None:
             scope["preview"] = str(preview_id)
-            if not session.scalar(text("SELECT 1 FROM sqlite_master WHERE name='public_preview_runs'")) or not (
-                session.scalar(text(f"SELECT 1 FROM public_preview_runs WHERE {match_scope} AND id=:preview"), scope)
+            if not session.scalar(
+                text("SELECT 1 FROM sqlite_master WHERE name='public_preview_runs'")
+            ) or not (
+                session.scalar(
+                    text(f"SELECT 1 FROM public_preview_runs WHERE {match_scope} AND id=:preview"),
+                    scope,
+                )
             ):
                 raise NotFound()
             match_scope += " AND preview_id=:preview"
         boundary = ""
         if before is not None:
-            at = session.scalar(text(f"SELECT started_at FROM public_model_calls WHERE {match_scope} AND id=:id"),
-                                {**scope, "id": str(before)})
+            at = session.scalar(
+                text(f"SELECT started_at FROM public_model_calls WHERE {match_scope} AND id=:id"),
+                {**scope, "id": str(before)},
+            )
             if at is None:
                 raise NotFound()
             scope.update(at=at, id=str(before))
             boundary = "AND (started_at,id)<(:at,:id)"
-        rows = session.execute(text(f"""
+        rows = (
+            session.execute(
+                text(f"""
             SELECT id, kind, started_at AS startedAt,
                    CASE status WHEN 'Pending' THEN 'Unconfirmed' ELSE status END AS status,
                    provider, model, input_tokens AS inputTokens, output_tokens AS outputTokens,
                    elapsed_ms AS elapsedMs
             FROM public_model_calls WHERE {match_scope} {boundary}
             ORDER BY started_at DESC,id DESC LIMIT 51
-        """), scope).mappings().all()
-        return {"items": [dict(row) for row in rows[:50]], "next": rows[49].id if len(rows) > 50 else None}
+        """),
+                scope,
+            )
+            .mappings()
+            .all()
+        )
+        return {
+            "items": [dict(row) for row in rows[:50]],
+            "next": rows[49].id if len(rows) > 50 else None,
+        }
 
 
 def _continuity_comparisons(session: Session, scope: dict) -> list[dict]:
-    return [dict(row) for row in session.execute(text("""
+    return [
+        dict(row)
+        for row in session.execute(
+            text("""
         WITH samples AS (
             SELECT json_extract(n.output,'$.comparisonKey') AS input_key,
                 json_extract(n.output,'$.quality.floor') AS floor,
@@ -129,29 +166,53 @@ def _continuity_comparisons(session: Session, scope: dict) -> list[dict]:
         WHERE a.newest=1 AND b.newest=1
         GROUP BY a.floor,a.provider,a.model,b.provider,b.model
         ORDER BY pairs DESC,a.floor,a.provider,a.model,b.provider,b.model LIMIT 12
-    """), scope).mappings()]
+    """),
+            scope,
+        ).mappings()
+    ]
 
 
 def continuity_route_suggestions(comparisons: list[dict]) -> list[dict]:
     suggestions = []
     for row in comparisons:
         pairs = row["pairs"]
-        if (pairs < 3 or row["measuredPairs"] != pairs or row["matchingFindingsPairs"] != pairs
-                or row["differences"] or row["passedA"] != pairs or row["passedB"] != pairs):
+        if (
+            pairs < 3
+            or row["measuredPairs"] != pairs
+            or row["matchingFindingsPairs"] != pairs
+            or row["differences"]
+            or row["passedA"] != pairs
+            or row["passedB"] != pairs
+        ):
             continue
         candidate, baseline = ("A", "B") if row["meanMsA"] < row["meanMsB"] else ("B", "A")
         faster, slower = row[f"meanMs{candidate}"], row[f"meanMs{baseline}"]
-        candidate_tokens, baseline_tokens = row[f"meanTokens{candidate}"], row[f"meanTokens{baseline}"]
-        if (slower <= 0 or faster * 5 > slower * 4 or candidate_tokens is None
-                or baseline_tokens is None or candidate_tokens > baseline_tokens):
+        candidate_tokens, baseline_tokens = (
+            row[f"meanTokens{candidate}"],
+            row[f"meanTokens{baseline}"],
+        )
+        if (
+            slower <= 0
+            or faster * 5 > slower * 4
+            or candidate_tokens is None
+            or baseline_tokens is None
+            or candidate_tokens > baseline_tokens
+        ):
             continue
-        suggestions.append({
-            "floor": row["floor"], "pairs": pairs,
-            "candidateProvider": row[f"provider{candidate}"], "candidateModel": row[f"model{candidate}"],
-            "baselineProvider": row[f"provider{baseline}"], "baselineModel": row[f"model{baseline}"],
-            "candidateMs": faster, "baselineMs": slower,
-            "candidateTokens": candidate_tokens, "baselineTokens": baseline_tokens,
-        })
+        suggestions.append(
+            {
+                "floor": row["floor"],
+                "pairs": pairs,
+                "candidateProvider": row[f"provider{candidate}"],
+                "candidateModel": row[f"model{candidate}"],
+                "baselineProvider": row[f"provider{baseline}"],
+                "baselineModel": row[f"model{baseline}"],
+                "candidateMs": faster,
+                "baselineMs": slower,
+                "candidateTokens": candidate_tokens,
+                "baselineTokens": baseline_tokens,
+            }
+        )
     return suggestions
 
 
@@ -172,10 +233,17 @@ def performance(db: Database, principal: Principal, grant: Grant, days: int) -> 
     }
     with db.session() as session:
         session.execute(text("BEGIN"))
-        if session.scalar(text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
-            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""), scope) is None:
+        if (
+            session.scalar(
+                text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
+            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""),
+                scope,
+            )
+            is None
+        ):
             raise NotFound()
-        rows = session.execute(text("""
+        rows = session.execute(
+            text("""
             WITH attempts AS (
                 SELECT n.run_id,n.node_id,n.attempt,n.state,n.tokens,
                     json_extract(n.policy,'$.decision') AS decision,
@@ -228,10 +296,15 @@ def performance(db: Database, principal: Principal, grant: Grant, days: int) -> 
                 COUNT(researchGate) AS researchGateEvaluated,COALESCE(SUM(researchGate),0) AS researchGatePassed,
                 COUNT(omitted) AS compiledContexts,SUM(omitted) AS omittedSources
             FROM attempts GROUP BY node_id,provider,model ORDER BY node_id,attempts DESC,provider,model
-        """), scope).mappings()
+        """),
+            scope,
+        ).mappings()
         direct = []
         if session.scalar(text("SELECT 1 FROM sqlite_master WHERE name='public_model_calls'")):
-            direct = [dict(row) for row in session.execute(text("""SELECT kind,provider,model,count(*) AS calls,
+            direct = [
+                dict(row)
+                for row in session.execute(
+                    text("""SELECT kind,provider,model,count(*) AS calls,
                 sum(status='Succeeded') AS responses,sum(status='Failed') AS failures,
                 sum(status='Pending') AS unsettled,sum(tokens) AS budgetTokens,
                 sum(input_tokens) AS inputTokens,sum(output_tokens) AS outputTokens,
@@ -239,8 +312,13 @@ def performance(db: Database, principal: Principal, grant: Grant, days: int) -> 
                 round(avg(elapsed_ms)) AS meanModelMs
                 FROM public_model_calls WHERE author_id=:author AND project_id=:project
                 AND branch_id=:branch AND started_at>=:since
-                GROUP BY kind,provider,model ORDER BY kind,provider,model"""), scope).mappings()]
-        author_review = session.execute(text("""
+                GROUP BY kind,provider,model ORDER BY kind,provider,model"""),
+                    scope,
+                ).mappings()
+            ]
+        author_review = (
+            session.execute(
+                text("""
             SELECT
                 (SELECT count(*) FROM workflow_actions a JOIN workflow_runs w ON w.id=a.run_id
                  WHERE w.author_id=:author AND w.project_id=:project AND w.branch_id=:branch
@@ -248,7 +326,12 @@ def performance(db: Database, principal: Principal, grant: Grant, days: int) -> 
                 (SELECT count(*) FROM workflow_runs w
                  WHERE w.author_id=:author AND w.project_id=:project AND w.branch_id=:branch
                    AND w.state='Reviewing') AS awaiting
-        """), scope).mappings().one()
+        """),
+                scope,
+            )
+            .mappings()
+            .one()
+        )
         comparisons = _continuity_comparisons(session, scope)
         return {
             "since": scope["since"],
@@ -269,8 +352,14 @@ def contexts(db: Database, principal: Principal, grant: Grant, before: UUID | No
     scope = {"author": str(principal.author_id), "project": str(project), "branch": str(branch)}
     with db.session() as session:
         session.execute(text("BEGIN"))
-        if session.scalar(text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
-            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""), scope) is None:
+        if (
+            session.scalar(
+                text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
+            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""),
+                scope,
+            )
+            is None
+        ):
             raise NotFound()
         base = """FROM workflow_runs w JOIN workflow_nodes n ON n.run_id=w.id
             WHERE w.author_id=:author AND w.project_id=:project AND w.branch_id=:branch
@@ -278,10 +367,14 @@ def contexts(db: Database, principal: Principal, grant: Grant, before: UUID | No
             AND json_type(n.output,'$.manifest.byte_budget')='integer'"""
         cursor = None
         if before is not None:
-            cursor = session.scalar(text(f"SELECT n.finished_at {base} AND w.id=:run"), {**scope, "run": str(before)})
+            cursor = session.scalar(
+                text(f"SELECT n.finished_at {base} AND w.id=:run"), {**scope, "run": str(before)}
+            )
             if cursor is None:
                 raise NotFound()
-        rows = session.execute(text(f"""SELECT w.id AS runId,w.chapter_id AS chapterId,
+        rows = (
+            session.execute(
+                text(f"""SELECT w.id AS runId,w.chapter_id AS chapterId,
             w.chapter_version AS chapterVersion,n.finished_at AS compiledAt,
             (SELECT json_extract(d.payload,'$.title') FROM story_draft_revisions d
              WHERE (d.author_id,d.project_id,d.branch_id,d.id,d.version)=
@@ -294,7 +387,11 @@ def contexts(db: Database, principal: Principal, grant: Grant, before: UUID | No
             json_extract(n.output,'$.manifest.viewpoint.withheld_facts') AS withheldFacts
             {base} AND (:at IS NULL OR (n.finished_at,w.id)<(:at,:run))
             ORDER BY n.finished_at DESC,w.id DESC LIMIT 21"""),
-            {**scope, "at": cursor, "run": str(before) if before else None}).mappings().all()
+                {**scope, "at": cursor, "run": str(before) if before else None},
+            )
+            .mappings()
+            .all()
+        )
         return {
             "items": [dict(row) for row in rows[:20]],
             "next": rows[19].runId if len(rows) > 20 else None,

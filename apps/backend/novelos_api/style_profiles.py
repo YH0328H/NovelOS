@@ -128,19 +128,33 @@ class StyleProfiles:
             project, branch, chapter = self._project, self._branch, self._chapter
             if chapter is None:
                 raise ValueError("A chapter is required for a style source")
-            profiles = {layer: _profile(layer, project, branch, chapter if layer == "chapter" else None)
-                        for layer in ("author", "project", "chapter")}
-            row = db.execute(text("""SELECT id,version,content,frozen,at,profile FROM style_revisions
+            profiles = {
+                layer: _profile(layer, project, branch, chapter if layer == "chapter" else None)
+                for layer in ("author", "project", "chapter")
+            }
+            row = (
+                db.execute(
+                    text("""SELECT id,version,content,frozen,at,profile FROM style_revisions
                 WHERE author_id=:author AND id=:id AND version=:version
-                AND profile IN (:author_profile,:project_profile,:chapter_profile)"""), {
-                    "author": self._params["author"], "id": str(identifier), "version": version,
-                    **{f"{layer}_profile": key for layer, key in profiles.items()},
-                }).mappings().one_or_none()
+                AND profile IN (:author_profile,:project_profile,:chapter_profile)"""),
+                    {
+                        "author": self._params["author"],
+                        "id": str(identifier),
+                        "version": version,
+                        **{f"{layer}_profile": key for layer, key in profiles.items()},
+                    },
+                )
+                .mappings()
+                .one_or_none()
+            )
             if row is None:
                 raise NotFound()
             layer = next(layer for layer, profile in profiles.items() if profile == row.profile)
-            return {**{key: row[key] for key in ("id", "version", "content", "at")},
-                    "frozen": bool(row.frozen), "layer": layer}
+            return {
+                **{key: row[key] for key in ("id", "version", "content", "at")},
+                "frozen": bool(row.frozen),
+                "layer": layer,
+            }
 
     def save(self, command: UUID, expected: int, content: object, frozen: object):
         if (

@@ -26,8 +26,10 @@ REFERENCES: dict[StoryKind, dict[str, ReferenceRule]] = {
     StoryKind.RELATIONSHIP: {"characters": (StoryKind.CHARACTER, 2, 2)},
     StoryKind.ARC: {"characters": (StoryKind.CHARACTER, 0, 32)},
     StoryKind.CHAPTER: {
-        "arc": (StoryKind.ARC, 0, 1), "viewpoint": (StoryKind.CHARACTER, 0, 1),
-        "facts": (StoryKind.FACT, 0, 32), "events": (StoryKind.EVENT, 0, 16),
+        "arc": (StoryKind.ARC, 0, 1),
+        "viewpoint": (StoryKind.CHARACTER, 0, 1),
+        "facts": (StoryKind.FACT, 0, 32),
+        "events": (StoryKind.EVENT, 0, 16),
     },
     StoryKind.EVENT: {
         "participants": (StoryKind.CHARACTER, 0, 32),
@@ -36,7 +38,8 @@ REFERENCES: dict[StoryKind, dict[str, ReferenceRule]] = {
     },
     StoryKind.FACT: {"known_by": (StoryKind.CHARACTER, 0, 32)},
     StoryKind.FORESHADOW: {
-        "planted": (StoryKind.CHAPTER, 1, 1), "payoff": (StoryKind.CHAPTER, 0, 1),
+        "planted": (StoryKind.CHAPTER, 1, 1),
+        "payoff": (StoryKind.CHAPTER, 0, 1),
     },
 }
 

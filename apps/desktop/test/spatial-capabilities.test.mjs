@@ -4,21 +4,46 @@ import { detectSpatialFallback, SPATIAL_VIEWPOINTS } from '../src/spatial-capabi
 
 test('detectSpatialFallback defaults to space on capable desktop and falls back to 2D list otherwise', () => {
   assert.deepEqual(
-    detectSpatialFallback({ compact: false, reducedMotion: false, lowPerformance: false, webglAvailable: true }),
+    detectSpatialFallback({
+      compact: false,
+      reducedMotion: false,
+      lowPerformance: false,
+      webglAvailable: true,
+    }),
     { defaultLayout: 'space', reason: null },
   );
-  const noWebgl = detectSpatialFallback({ compact: false, reducedMotion: false, lowPerformance: false, webglAvailable: false });
+  const noWebgl = detectSpatialFallback({
+    compact: false,
+    reducedMotion: false,
+    lowPerformance: false,
+    webglAvailable: false,
+  });
   assert.equal(noWebgl.defaultLayout, 'list');
   assert.match(noWebgl.reason ?? '', /WebGL/);
 
-  const reduced = detectSpatialFallback({ compact: false, reducedMotion: true, lowPerformance: false, webglAvailable: true });
+  const reduced = detectSpatialFallback({
+    compact: false,
+    reducedMotion: true,
+    lowPerformance: false,
+    webglAvailable: true,
+  });
   assert.equal(reduced.defaultLayout, 'list');
   assert.match(reduced.reason ?? '', /减少动态效果/);
 
-  const lowPerf = detectSpatialFallback({ compact: false, reducedMotion: false, lowPerformance: true, webglAvailable: true });
+  const lowPerf = detectSpatialFallback({
+    compact: false,
+    reducedMotion: false,
+    lowPerformance: true,
+    webglAvailable: true,
+  });
   assert.equal(lowPerf.defaultLayout, 'list');
 
-  const compact = detectSpatialFallback({ compact: true, reducedMotion: false, lowPerformance: false, webglAvailable: true });
+  const compact = detectSpatialFallback({
+    compact: true,
+    reducedMotion: false,
+    lowPerformance: false,
+    webglAvailable: true,
+  });
   assert.equal(compact.defaultLayout, 'list');
 });
 

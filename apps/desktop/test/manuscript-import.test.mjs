@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  MAX_CHAPTER_CONTENT_BYTES,
-  splitManuscriptChapters,
-} from '../src/manuscript-import.ts';
+import { MAX_CHAPTER_CONTENT_BYTES, splitManuscriptChapters } from '../src/manuscript-import.ts';
 
 test('splitManuscriptChapters splits Chinese chapters and preserves preface', () => {
   const sample = [

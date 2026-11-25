@@ -10,7 +10,9 @@ from novelos_api.core.database import Database
 from novelos_api.project_domain.model import Command, Forbidden, Grant, NotFound, Principal
 
 PREVIEW_HISTORY_REVISION = "0024_preview_history"
-active_preview: ContextVar[tuple[str, str, str, str, str] | None] = ContextVar("active_public_preview", default=None)
+active_preview: ContextVar[tuple[str, str, str, str, str] | None] = ContextVar(
+    "active_public_preview", default=None
+)
 _SCOPE = "author_id=:author AND project_id=:project AND branch_id=:branch"
 
 
@@ -23,12 +25,21 @@ class PreviewHistory:
         db = Database(self.url)
         try:
             with db.session() as session, session.begin():
-                session.execute(text("""INSERT INTO public_preview_runs
+                session.execute(
+                    text("""INSERT INTO public_preview_runs
                     (id,author_id,project_id,branch_id,kind,target_id,target_version,started_at,status)
-                    VALUES(:id,:author,:project,:branch,:kind,:target,:version,:started,'running')"""), {
-                    "id": str(identifier), "author": self.author, "project": self.project, "branch": self.branch,
-                    "kind": kind, "target": str(target), "version": version, "started": started,
-                })
+                    VALUES(:id,:author,:project,:branch,:kind,:target,:version,:started,'running')"""),
+                    {
+                        "id": str(identifier),
+                        "author": self.author,
+                        "project": self.project,
+                        "branch": self.branch,
+                        "kind": kind,
+                        "target": str(target),
+                        "version": version,
+                        "started": started,
+                    },
+                )
         finally:
             db.close()
 
@@ -36,25 +47,51 @@ class PreviewHistory:
         db = Database(self.url)
         try:
             with db.session() as session, session.begin():
-                session.execute(text(f"""UPDATE public_preview_runs SET status=:status,finished_at=:at
-                    WHERE id=:id AND {_SCOPE} AND status='running'"""), {
-                    "id": str(identifier), "status": status, "at": datetime.now(UTC).isoformat(),
-                    "author": self.author, "project": self.project, "branch": self.branch,
-                })
+                session.execute(
+                    text(f"""UPDATE public_preview_runs SET status=:status,finished_at=:at
+                    WHERE id=:id AND {_SCOPE} AND status='running'"""),
+                    {
+                        "id": str(identifier),
+                        "status": status,
+                        "at": datetime.now(UTC).isoformat(),
+                        "author": self.author,
+                        "project": self.project,
+                        "branch": self.branch,
+                    },
+                )
         finally:
             db.close()
 
 
-def history_page(db: Database, principal: Principal, grant: Grant, before: UUID | None,
-                 live: tuple[str, str] | None) -> dict:
+def history_page(
+    db: Database,
+    principal: Principal,
+    grant: Grant,
+    before: UUID | None,
+    live: tuple[str, str] | None,
+) -> dict:
     principal.require(grant)
-    if grant.command is not Command.READ_PREVIEW_RUNS or grant.project_id is None or grant.branch_id is None:
+    if (
+        grant.command is not Command.READ_PREVIEW_RUNS
+        or grant.project_id is None
+        or grant.branch_id is None
+    ):
         raise Forbidden()
-    scope = {"author": str(principal.author_id), "project": str(grant.project_id), "branch": str(grant.branch_id)}
+    scope = {
+        "author": str(principal.author_id),
+        "project": str(grant.project_id),
+        "branch": str(grant.branch_id),
+    }
     with db.session() as session:
         session.execute(text("BEGIN"))
-        if session.scalar(text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
-            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""), scope) is None:
+        if (
+            session.scalar(
+                text("""SELECT 1 FROM projects p JOIN branches b ON b.project_id=p.id
+            WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""),
+                scope,
+            )
+            is None
+        ):
             raise NotFound()
         if not session.scalar(text("SELECT 1 FROM sqlite_master WHERE name='public_preview_runs'")):
             if before is not None:
@@ -62,15 +99,24 @@ def history_page(db: Database, principal: Principal, grant: Grant, before: UUID 
             return {"items": [], "next": None}
         boundary = ""
         if before is not None:
-            started = session.scalar(text(f"SELECT started_at FROM public_preview_runs WHERE {_SCOPE} AND id=:id"),
-                                     {**scope, "id": str(before)})
+            started = session.scalar(
+                text(f"SELECT started_at FROM public_preview_runs WHERE {_SCOPE} AND id=:id"),
+                {**scope, "id": str(before)},
+            )
             if started is None:
                 raise NotFound()
             scope.update(at=started, id=str(before))
             boundary = "AND (started_at,id)<(:at,:id)"
-        rows = session.execute(text(f"""SELECT id,kind,target_id AS targetId,target_version AS targetVersion,
+        rows = (
+            session.execute(
+                text(f"""SELECT id,kind,target_id AS targetId,target_version AS targetVersion,
             started_at AS startedAt,finished_at AS finishedAt,status FROM public_preview_runs
-            WHERE {_SCOPE} {boundary} ORDER BY started_at DESC,id DESC LIMIT 51"""), scope).mappings().all()
+            WHERE {_SCOPE} {boundary} ORDER BY started_at DESC,id DESC LIMIT 51"""),
+                scope,
+            )
+            .mappings()
+            .all()
+        )
         items = []
         for row in rows[:50]:
             status = row.status

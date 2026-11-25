@@ -44,14 +44,23 @@ class Capability:
     tools: tuple[str, ...] = ()
 
     def description(self) -> dict:
-        return {"step": self.step, "id": self.id, "agent": self.agent, "version": self.version,
-                "permission": self.permission, "usesModel": self.model, "requiresAuthor": self.execute is None,
-                "tools": self.tools}
+        return {
+            "step": self.step,
+            "id": self.id,
+            "agent": self.agent,
+            "version": self.version,
+            "permission": self.permission,
+            "usesModel": self.model,
+            "requiresAuthor": self.execute is None,
+            "tools": self.tools,
+        }
 
 
 def quality_assessment(findings: list[dict], floor: str) -> dict[str, object]:
     canon = sum(item["source"]["authority"] == "applied_canon" for item in findings)
-    passed = floor == "review_all" or (canon == 0 if floor == "no_canon_conflicts" else not findings)
+    passed = floor == "review_all" or (
+        canon == 0 if floor == "no_canon_conflicts" else not findings
+    )
     return {"floor": floor, "passed": passed, "canonFindings": canon, "findings": len(findings)}
 
 
@@ -63,12 +72,21 @@ def _compile(call: Invocation) -> dict:
 
 def _write(call: Invocation) -> dict:
     result = draft_chapter(
-        call.gateway, cast(ChapterContext, call.context), call.brief, skill=call.skill(), task_style=call.task_style
+        call.gateway,
+        cast(ChapterContext, call.context),
+        call.brief,
+        skill=call.skill(),
+        task_style=call.task_style,
     )
     context = cast(ChapterContext, result.pop("context"))
-    return {**result, "manifest": context["manifest"], "sources": [
-        {key: value for key, value in source.items() if key != "content"} for source in context["components"]
-    ]}
+    return {
+        **result,
+        "manifest": context["manifest"],
+        "sources": [
+            {key: value for key, value in source.items() if key != "content"}
+            for source in context["components"]
+        ],
+    }
 
 
 def _continuity(call: Invocation) -> dict:
@@ -77,18 +95,29 @@ def _continuity(call: Invocation) -> dict:
         review = call.review_context()
         if review["manifest"] != call.checkpoints["context"].get("reviewManifest"):
             raise Conflict()
-    body, revision = (call.read_manuscript() if call.read_manuscript is not None
-                      else (call.checkpoints["write"]["text"], 0))
+    body, revision = (
+        call.read_manuscript()
+        if call.read_manuscript is not None
+        else (call.checkpoints["write"]["text"], 0)
+    )
     result = check_chapter(call.gateway, body, revision, cast(ChapterContext, review))
     findings = cast(list[dict[str, Any]], result["findings"])
     return {**result, "quality": quality_assessment(findings, call.quality)}
 
 
 def _style(call: Invocation) -> dict:
-    body, revision = (call.read_manuscript() if call.read_manuscript is not None
-                      else (call.checkpoints["write"]["text"], 0))
+    body, revision = (
+        call.read_manuscript()
+        if call.read_manuscript is not None
+        else (call.checkpoints["write"]["text"], 0)
+    )
     result = review_style(
-        call.gateway, cast(ChapterContext, call.context), call.brief, body, call.skill(), task_style=call.task_style
+        call.gateway,
+        cast(ChapterContext, call.context),
+        call.brief,
+        body,
+        call.skill(),
+        task_style=call.task_style,
     )
     return {**result, "revision": revision}
 
@@ -96,18 +125,30 @@ def _style(call: Invocation) -> dict:
 def _research(call: Invocation) -> dict:
     if call.authorize_tool is None:
         raise RuntimeError("Missing workflow tool authorization")
-    body, revision = (call.read_manuscript() if call.read_manuscript is not None
-                      else (call.checkpoints["write"]["text"], 0))
-    result = review_research(call.gateway, cast(ChapterContext, call.context), body, call.authorize_tool)
+    body, revision = (
+        call.read_manuscript()
+        if call.read_manuscript is not None
+        else (call.checkpoints["write"]["text"], 0)
+    )
+    result = review_research(
+        call.gateway, cast(ChapterContext, call.context), body, call.authorize_tool
+    )
     return {**result, "revision": revision}
 
 
 def _specialist_generate(call: Invocation) -> dict:
     ctx = call.context
-    result = suggest(call.gateway, ctx["role"], ctx["record"], call.brief,
-                     definition=ctx["definition"], skill=ctx.get("skill"),
-                     research=tuple(ResearchSource(**source) for source in ctx["research"]),
-                     selected_pack=ctx["selectedPack"], linked_story=tuple(ctx.get("linkedStory", ())))
+    result = suggest(
+        call.gateway,
+        ctx["role"],
+        ctx["record"],
+        call.brief,
+        definition=ctx["definition"],
+        skill=ctx.get("skill"),
+        research=tuple(ResearchSource(**source) for source in ctx["research"]),
+        selected_pack=ctx["selectedPack"],
+        linked_story=tuple(ctx.get("linkedStory", ())),
+    )
     return {"specialist": result, "trace": result["trace"]}
 
 
@@ -115,20 +156,57 @@ def _specialist_assess(call: Invocation) -> dict:
     ctx = call.context
     candidate = call.checkpoints["specialist_generate"]["specialist"]
     result = evaluate_specialist(
-        call.gateway, ctx["role"], ctx["record"], call.brief,
-        tuple(ResearchSource(**source) for source in ctx["research"]), candidate,
-        linked_story=tuple(ctx.get("linkedStory", ())), strict=True,
+        call.gateway,
+        ctx["role"],
+        ctx["record"],
+        call.brief,
+        tuple(ResearchSource(**source) for source in ctx["research"]),
+        candidate,
+        linked_story=tuple(ctx.get("linkedStory", ())),
+        strict=True,
     )
     return {"specialist": result, "trace": result["evaluation"]["trace"]}
 
 
-CAPABILITIES = MappingProxyType({cap.step: cap for cap in (
-    Capability("context", "compile_chapter", "Director", 1, "analysis", False, _compile),
-    Capability("write", "generate_draft", "Writer", 1, "draft_generation", True, _write),
-    Capability("continuity", "review_draft", "Continuity Guard", 1, "analysis", True, _continuity),
-    Capability("style", "review_style", "Style Reviewer", 1, "analysis", True, _style),
-    Capability("research", "review_research", "Research Reviewer", 1, "analysis", True, _research, (TOOL_ID,)),
-    Capability("review", "review_result", "Author", 1, "author_confirmation", False, None),
-    Capability("specialist_generate", "generate_specialist", "Specialist", 1, "analysis", True, _specialist_generate),
-    Capability("specialist_assess", "assess_specialist", "Independent Reviewer", 1, "analysis", True, _specialist_assess),
-)})
+CAPABILITIES = MappingProxyType(
+    {
+        cap.step: cap
+        for cap in (
+            Capability("context", "compile_chapter", "Director", 1, "analysis", False, _compile),
+            Capability("write", "generate_draft", "Writer", 1, "draft_generation", True, _write),
+            Capability(
+                "continuity", "review_draft", "Continuity Guard", 1, "analysis", True, _continuity
+            ),
+            Capability("style", "review_style", "Style Reviewer", 1, "analysis", True, _style),
+            Capability(
+                "research",
+                "review_research",
+                "Research Reviewer",
+                1,
+                "analysis",
+                True,
+                _research,
+                (TOOL_ID,),
+            ),
+            Capability("review", "review_result", "Author", 1, "author_confirmation", False, None),
+            Capability(
+                "specialist_generate",
+                "generate_specialist",
+                "Specialist",
+                1,
+                "analysis",
+                True,
+                _specialist_generate,
+            ),
+            Capability(
+                "specialist_assess",
+                "assess_specialist",
+                "Independent Reviewer",
+                1,
+                "analysis",
+                True,
+                _specialist_assess,
+            ),
+        )
+    }
+)
