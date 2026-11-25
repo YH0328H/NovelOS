@@ -1,5 +1,7 @@
 # NovelOS Phase 1 正式签收与归档
 
+**当前远程备份状态：已完成。** 下文初次归档的阻塞记录保留供追溯，最终结果以「GitHub 远程备份复验」为准。
+
 2026-11-19（Asia/Shanghai）。**作者已正式签收 Phase 1-A 至 1-F，本地工程及 Windows 桌面集成验收通过。GitHub 备份未完成；Phase 2 未获授权。** 签收对象为 `develop` 上的工程基线 `6bc0206ecd1e9f66028914a688dc5bfc09ac8559`；本次仅提交签收与归档文档，验收代码不变。
 
 ## 验收索引
@@ -33,4 +35,13 @@ Phase 0 三组基线提交依次为 `806b03511dabeb4d271235a029f74f2dbf623bb0`�
 
 ## 未完成与下一阶段
 
-GitHub 备份、完整依赖漏洞审计、生产安装包与发布版 API 联通均未验收；不影响已签收的本地开发模式范围。Phase 2 的规划入口为[任务书 §7](../specifications/06_NOVELOS_AI_CODING_AGENT_DEVELOPMENT_TASKBOOK_V1.md#7-phase-2project-domain)及[审批顺序 ADR](../architecture/decisions/ADR-001-APPROVAL-AND-COMMIT-ORDER.md)。须等作者明确授权后才启动；本次没有实施作品领域或任何 Phase 2 功能。
+初次归档时，GitHub 备份尚未完成；后续结果见下节。完整依赖漏洞审计、生产安装包与发布版 API 联通仍未验收，不影响已签收的本地开发模式范围。Phase 2 的规划入口为[任务书 §7](../specifications/06_NOVELOS_AI_CODING_AGENT_DEVELOPMENT_TASKBOOK_V1.md#7-phase-2project-domain)及[审批顺序 ADR](../architecture/decisions/ADR-001-APPROVAL-AND-COMMIT-ORDER.md)。须等作者明确授权后才启动；本次没有实施任何 Phase 2 功能。
+
+## GitHub 远程备份复验（2026-11-19）
+
+- 本机未找到 `gh`；Git Credential Manager 官方浏览器授权退出 `0`。原登记账号 `ChareYH` 查询返回 `Repository not found`（`128`）。浏览器授权后新增账号 `YH0328H`，首次查询因连接失败退出 `128`，重试成功。已授权 Git 访问而匿名仓库元数据查询返回 HTTP `404`，与作者指定的私有仓库一致；未单独读取 GitHub 仓库可见性元数据。写入权限由 `git push --dry-run`（`0`）及实际成功推送验证。未输出认证凭据。
+- `git ls-remote --symref origin` 在推送前两次返回 `0` 且无引用，第二次紧邻实际推送。远端没有可见默认分支、`develop`、`main` 或其他引用；无远端可达提交可供比较，因此共同祖先、远端独有提交与分歧不适用。没有 fetch、合并或改写历史。
+- 对将要发布的 `develop` 可达历史核对受保护路径及三个 `apps/backend/.env.example` 文件版本。模板仅含本机示例、注释和占位值，未见真实凭据，满足作者批准的例外。未发现真实 `.env`、缓存、数据库或其他受保护路径；常见凭据特征筛查无命中，不等同于完整安全审计。
+- `git push --no-follow-tags --porcelain origin refs/heads/develop:refs/heads/develop` 退出 `0`，仅创建 `develop`，未强推、未推 `main` 或标签。目标：`https://github.com/YH0328H/NovelOS.git`。
+- 推送后 `git ls-remote --symref origin` 退出 `0`。`HEAD` 指向 `refs/heads/develop`，它是唯一返回的远端分支。远端与本地 `develop` 的完整 SHA 均为 `e9309bec96c0217c4b65e83a386ed5eff84caf25`。本地 `main` 仍为 `009f910b8e6ee62adefe3a6aa18b4be50d100f74`。
+- 本节为推送后本地记录，未暂存、未提交；不改变已验证的备份提交。原兼容矩阵继续保留，未暂存。Phase 2 未启动。

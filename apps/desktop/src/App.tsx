@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { paths } from '../../../packages/shared-types/api';
+import { approvedBrandLogo } from './brand-asset';
+import brandManifest from './brand-assets.json';
+import { Workspace } from './Workspace';
+import { approvalTarget, currentRoute, navigation, storyTarget, workflowTarget } from './workspace-navigation';
 
 type HealthResponse =
   paths['/api/v1/health']['get']['responses'][200]['content']['application/json'];
@@ -22,6 +26,7 @@ const apiPort =
     : '8000';
 const healthPath = '/api/v1/health' satisfies keyof paths;
 const healthUrl = `http://127.0.0.1:${apiPort}${healthPath}`;
+const brandLogo = approvedBrandLogo(brandManifest);
 
 const healthLabel = {
   checking: '正在检查 API',
@@ -29,28 +34,15 @@ const healthLabel = {
   unavailable: 'API 未联通',
 };
 
-const navigation = [
-  ['overview', '总览'],
-  ['projects', '作品项目'],
-  ['studio', '创作工作室'],
-  ['writing', '写作工作台'],
-  ['world', '故事与世界观'],
-  ['characters', '人物档案'],
-  ['research', '研究中心'],
-  ['agents', 'Agent 中心'],
-  ['command', 'Command Center'],
-] as const;
-
-function currentRoute() {
-  return navigation.find(([id]) => window.location.hash === `#/${id}`) ?? navigation[0];
-}
-
 export default function App() {
   const [health, setHealth] = useState<keyof typeof healthLabel>('checking');
-  const [[page, title], setRoute] = useState(currentRoute);
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [hash, setHash] = useState(() => window.location.hash);
+  const [page, title] = currentRoute(hash);
+  const target = storyTarget(hash);
 
   useEffect(() => {
-    const sync = () => setRoute(currentRoute());
+    const sync = () => setHash(window.location.hash);
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
@@ -81,7 +73,22 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand-mark">N</div>
+        <div className="brand-mark" aria-hidden="true">
+          {brandLogo && !logoFailed ? (
+            <img
+              src={`${import.meta.env.BASE_URL}assets/brand/${brandLogo.file}`}
+              alt=""
+              width="38"
+              height="38"
+              onError={() => setLogoFailed(true)}
+            />
+          ) : (
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="1.8" opacity="0.55" />
+              <path d="M7.5 16.5V7.5L16.5 16.5V7.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+        </div>
         <div className="brand-copy">
           <strong>NovelOS</strong>
           <span>Creative Ecosystem</span>
@@ -115,59 +122,7 @@ export default function App() {
           </div>
         </header>
 
-        {page === 'overview' ? (
-          <div className="content">
-            <section className="welcome-block">
-              <div className="eyebrow">AI-NATIVE CREATIVE ECOSYSTEM</div>
-              <h1>让创作，拥有自己的系统。</h1>
-              <p>从一个模糊的想法开始，逐步构建作品、知识与长期创作能力。</p>
-            </section>
-
-            <section className="section-heading">
-              <div>
-                <span className="eyebrow">GET STARTED</span>
-                <h2>创作空间</h2>
-              </div>
-              <span className="muted">工程初始化版本</span>
-            </section>
-
-            <div className="starter-grid">
-              <article className="starter-card primary-card">
-                <div className="card-icon">＋</div>
-                <h3>创建第一部作品</h3>
-                <p>建立独立作品空间，开始整理创意、人物、世界观和剧情。</p>
-                <span className="card-hint">PROJECT DOMAIN · PLANNED</span>
-              </article>
-              <article className="starter-card">
-                <div className="card-icon secondary">✦</div>
-                <h3>创作引擎</h3>
-                <p>把模糊创意转化为可讨论、可确认的创作方向。</p>
-                <span className="card-hint">CREATIVE ENGINE · NEXT PHASE</span>
-              </article>
-              <article className="starter-card">
-                <div className="card-icon secondary">⌘</div>
-                <h3>运行指挥中心</h3>
-                <p>观察任务、Agent、上下文和资源的运行状态。</p>
-                <span className="card-hint">COMMAND CENTER · PLANNED</span>
-              </article>
-            </div>
-
-            <div className="notice-panel">
-              <div className="notice-indicator" />
-              <div>
-                <strong>NovelOS 工程骨架已建立</strong>
-                <p>
-                  当前版本用于验证桌面端与后端开发环境。作品管理、创作引擎和智能运行能力将在后续开发阶段逐步接入。
-                </p>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <section className="content" aria-labelledby="section-title">
-            <h1 id="section-title">{title}</h1>
-            <p className="muted">尚未开放</p>
-          </section>
-        )}
+        <Workspace page={page} target={target} proposalId={approvalTarget(hash)} workflowId={workflowTarget(hash)} />
       </main>
     </div>
   );
