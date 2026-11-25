@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { recordHref, storyRoute, storyTarget } from '../src/workspace-navigation.ts';
+import {
+  navigation,
+  navigationGroupFor,
+  navigationGroups,
+  navigationLabel,
+  recordHref,
+  storyRoute,
+  storyTarget,
+} from '../src/workspace-navigation.ts';
 
 test('recordHref and storyTarget round-trip scoped story and research deep links', () => {
   const target = {
@@ -31,4 +39,16 @@ test('storyTarget rejects malformed ids, invalid versions, and partial scope par
     ),
     undefined,
   );
+});
+
+test('navigationGroups covers every route in navigation exactly once', () => {
+  const allRoutes = navigation.map(([id]) => id);
+  const groupedRoutes = navigationGroups.flatMap((group) => group.items);
+  assert.equal(groupedRoutes.length, allRoutes.length);
+  assert.equal(new Set(groupedRoutes).size, allRoutes.length);
+  for (const route of allRoutes) {
+    assert.ok(groupedRoutes.includes(route));
+    assert.ok(navigationLabel(route).length > 0);
+    assert.ok(navigationGroupFor(route).items.includes(route));
+  }
 });

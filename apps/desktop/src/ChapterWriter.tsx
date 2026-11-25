@@ -63,6 +63,9 @@ export function ChapterWriter({ target, title, readOnly, workflowId, metaSlot }:
   target: Target; title: string; readOnly: boolean; workflowId?: string; metaSlot?: ReactNode;
 }) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('context');
+  const [editorFont, setEditorFont] = useState<'sm' | 'md' | 'lg'>('md');
+  const [editorSerif, setEditorSerif] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [compiledContext, setCompiledContext] = useState<ChapterContext>();
   const [contextBusy, setContextBusy] = useState(false);
   const [contextError, setContextError] = useState('');
@@ -441,7 +444,7 @@ export function ChapterWriter({ target, title, readOnly, workflowId, metaSlot }:
 
   return (
     <div
-      className="workbench-main"
+      className={`workbench-main${focusMode ? ' is-focus-mode' : ''}`}
       data-unsaved-work={isDirty || undefined}
       onKeyDown={handleEditorKeyDown}
     >
@@ -457,6 +460,45 @@ export function ChapterWriter({ target, title, readOnly, workflowId, metaSlot }:
             </span>
           </div>
           <div className="work-row">
+            <div className="spatial-segmented" role="group" aria-label="正文字号">
+              <button
+                type="button"
+                aria-pressed={editorFont === 'sm'}
+                onClick={() => setEditorFont('sm')}
+              >
+                小字
+              </button>
+              <button
+                type="button"
+                aria-pressed={editorFont === 'md'}
+                onClick={() => setEditorFont('md')}
+              >
+                标准
+              </button>
+              <button
+                type="button"
+                aria-pressed={editorFont === 'lg'}
+                onClick={() => setEditorFont('lg')}
+              >
+                大字
+              </button>
+            </div>
+            <button
+              type="button"
+              aria-pressed={editorSerif}
+              onClick={() => setEditorSerif((v) => !v)}
+              title="切换无衬线 / 书卷衬线阅读字体"
+            >
+              {editorSerif ? '衬线' : '无衬线'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={focusMode}
+              onClick={() => setFocusMode((v) => !v)}
+              title="专注模式：隐藏右侧抽屉、居中沉浸写作"
+            >
+              {focusMode ? '退出专注' : '专注模式'}
+            </button>
             {!readOnly && saved && (
               <button
                 type="button"
@@ -523,7 +565,7 @@ export function ChapterWriter({ target, title, readOnly, workflowId, metaSlot }:
               <span className="sr-only">章节正文草稿</span>
               <textarea
                 ref={manuscriptRef}
-                className="workbench-manuscript"
+                className={`workbench-manuscript${editorFont !== 'md' ? ` font-${editorFont}` : ''}${editorSerif ? ' font-serif' : ''}`}
                 name="chapter-manuscript"
                 rows={18}
                 placeholder="在此撰写本章正文……支持 Ctrl+S 保存新版本。"

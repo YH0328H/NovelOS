@@ -24,6 +24,59 @@ export const navigation = [
 
 export type WorkspacePage = (typeof navigation)[number][0];
 
+export type NavigationGroup = {
+  id: 'overview' | 'works' | 'creation' | 'knowledge' | 'intelligence' | 'experience';
+  label: string;
+  accent?: 'works' | 'knowledge' | 'creation' | 'intelligence' | 'experience';
+  items: readonly WorkspacePage[];
+};
+
+export const navigationGroups: readonly NavigationGroup[] = [
+  {
+    id: 'overview',
+    label: '测绘入口',
+    items: ['overview'],
+  },
+  {
+    id: 'works',
+    label: '作品域',
+    accent: 'works',
+    items: ['projects', 'world', 'characters', 'plot', 'timeline'],
+  },
+  {
+    id: 'creation',
+    label: '创作域',
+    accent: 'creation',
+    items: ['studio', 'writing'],
+  },
+  {
+    id: 'knowledge',
+    label: '知识域',
+    accent: 'knowledge',
+    items: ['research', 'extensions'],
+  },
+  {
+    id: 'intelligence',
+    label: '智能与治理',
+    accent: 'intelligence',
+    items: ['command', 'approvals', 'agents', 'advisor', 'memory'],
+  },
+  {
+    id: 'experience',
+    label: '经验与系统',
+    accent: 'experience',
+    items: ['style', 'outcomes', 'backups', 'settings'],
+  },
+] as const;
+
+export function navigationLabel(page: WorkspacePage): string {
+  return navigation.find(([id]) => id === page)?.[1] ?? page;
+}
+
+export function navigationGroupFor(page: WorkspacePage): NavigationGroup {
+  return navigationGroups.find((group) => group.items.includes(page)) ?? navigationGroups[0];
+}
+
 export const storyKindLabels: Record<StoryKind, string> = {
   character: '人物',
   character_relationship: '人物关系',

@@ -30,7 +30,7 @@ import {
   downloadMarkdown,
   fileStem,
 } from './workspace-export';
-import { linkedTab, type RecordTarget, type WorkspacePage } from './workspace-navigation';
+import { linkedTab, navigationLabel, type RecordTarget, type WorkspacePage } from './workspace-navigation';
 
 export function Workspace({
   page,
@@ -158,14 +158,20 @@ export function Workspace({
   async function connect() {
     await session('begin');
     setActive(true);
-    setProjects(await workspace('project.list', {}));
+    const list = await workspace('project.list', {});
+    setProjects(list);
+    // Auto-select the first active project so the force graph and all 19 workbenches are immediately live
+    const initial = list.find((item) => !item.archived) ?? list[0];
+    if (initial) {
+      await enter(initial);
+    }
   }
 
   useEffect(() => {
-    if (!visible || attempted.current) return;
+    if (attempted.current) return;
     attempted.current = true;
     void run(connect);
-  }, [visible]);
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -263,32 +269,49 @@ export function Workspace({
       className={`content creative-workspace${writing ? ' creative-workspace-wide' : ''}`}
       aria-labelledby="workspace-title"
     >
-      <header className="work-row">
-        <h1 id="workspace-title">{(active && project?.name) || '作品库'}</h1>
-        {active ? (
-          <button
-            disabled={busy}
-            onClick={() => {
-              if (!allowLeave()) return;
-              void run(async () => {
-                await session('logout');
-                setActive(false);
-              });
-            }}
-          >
-            断开会话
-          </button>
+      <header className={visible ? 'workspace-header-bar' : 'spatial-session-strip'}>
+        {visible ? (
+          <div className="workspace-title-group">
+            <h1 id="workspace-title">{navigationLabel(page)}</h1>
+            {active && project && (
+              <span className="workbench-pill ok">
+                {project.name}
+                {branch ? ` / ${branch.name}` : ''}
+                {archived ? ' · 只读' : ''}
+              </span>
+            )}
+          </div>
         ) : (
-          <button disabled={busy} onClick={() => void run(connect)}>
-            连接作者会话
-          </button>
+          <h1 id="workspace-title" className="sr-only">
+            {(active && project?.name) || 'NovelOS 空间总览'}
+          </h1>
         )}
+        <div className="workspace-header-meta">
+          <span className={`workbench-pill${active ? ' ok' : ''}`} role="status">
+            {busy ? '正在同步…' : notice || (active ? '作者会话已连接' : '会话未连接')}
+          </span>
+          {active ? (
+            <button
+              disabled={busy}
+              onClick={() => {
+                if (!allowLeave()) return;
+                void run(async () => {
+                  await session('logout');
+                  setActive(false);
+                });
+              }}
+            >
+              断开会话
+            </button>
+          ) : (
+            <button disabled={busy} onClick={() => void run(connect)}>
+              连接作者会话
+            </button>
+          )}
+        </div>
       </header>
       {error && <p role="alert">{error}</p>}
       {active && scopeMismatch && <p role="status">此链接属于其他作品或分支。请先切换到对应范围。</p>}
-      <p role="status">
-        {busy ? '正在处理…' : notice || (active ? '本机作者会话已连接' : '作者会话未连接')}
-      </p>
       <SpatialHome
         key={active ? `${project?.id ?? ''}:${branch?.id ?? ''}` : 'disconnected'}
         visible={!visible}
@@ -342,9 +365,16 @@ export function Workspace({
           else requestAnimationFrame(() => document.getElementById('branch-command')?.scrollIntoView({ block: 'start' }));
         });
       }} />}
-      <div hidden={!visible || page === 'backups' || page === 'settings'}>
+      <div className="workspace-body-stack" hidden={!visible || page === 'backups' || page === 'settings'}>
         {!active ? null : !project ? (
-          <>
+          <section className="glass-surface-card" aria-label="选择或创建作品">
+            <div className="work-row">
+              <h2>
+                {page === 'projects'
+                  ? '作品库'
+                  : `进入「${navigationLabel(page)}」前，请先选择或创建作品`}
+              </h2>
+            </div>
             <NameForm
               label="新作品名称"
               button="创建作品"
@@ -370,131 +400,153 @@ export function Workspace({
                   <button disabled={canWrite} onClick={() => void run(() => enter(item))}>
                     {item.name}
                   </button>
-                  <span>元数据版本 {item.version}</span>
-                  {item.archived && <span>已归档</span>}
+                  <span className="workbench-pill">元数据 v{item.version}</span>
+                  {item.archived && <span className="workbench-pill warn">已归档</span>}
                 </li>
               ))}
             </ul>
-          </>
+          </section>
         ) : (
           <>
-            <button
-              disabled={busy}
-              onClick={() => {
-                if (allowLeave()) {
-                  setProject(undefined);
-                  setBranch(undefined);
-                  setContent('');
-                  setDraft({ version: 0, content: '' });
-                }
-              }}
-            >
-              返回作品库
-            </button>
-            <details>
-              <summary>作品与分支管理</summary>
+            <div className="workspace-scope-bar">
+              <label className="work-row">
+                <span className="work-note">作品</span>
+                <select
+                  disabled={canWrite}
+                  value={project.id}
+                  onChange={(event) => {
+                    const next = projects.find((item) => item.id === event.target.value);
+                    if (next && next.id !== project.id && allowLeave()) void run(() => enter(next));
+                  }}
+                >
+                  {projects.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                      {item.archived ? '（已归档）' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="work-row">
+                <span className="work-note">分支</span>
+                <select
+                  disabled={canWrite}
+                  value={branch?.id ?? ''}
+                  onChange={(event) => {
+                    const next = branches.find((item) => item.id === event.target.value);
+                    if (next && allowLeave()) void run(() => select(project, next));
+                  }}
+                >
+                  {branches.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
-                disabled={canWrite || dirty}
+                disabled={busy}
                 onClick={() => {
-                  const op = archived ? 'project.unarchive' : 'project.archive';
-                  if (
-                    !window.confirm(
-                      archived ? '恢复此作品的编辑权限？' : '归档此作品？所有分支将变为只读。',
-                    )
-                  )
-                    return;
-                  void run(async () => {
-                    const args = {
-                      projectId: project.id,
-                      expected: project.version,
-                      confirmed: true as const,
-                    };
-                    await mutate([op, args], (commandId) => workspace(op, { ...args, commandId }));
-                    const list = await workspace('project.list', {});
-                    const current = list.find((item) => item.id === project.id);
-                    setProjects(list);
-                    if (current) setProject(current);
-                  });
-                }}
-              >
-                {archived ? '恢复作品编辑' : '归档作品'}
-              </button>
-              <NameForm
-                key={project.id}
-                label="作品名称"
-                button="更新作品名称"
-                initial={project.name}
-                disabled={canWrite || archived}
-                onSave={(name) =>
-                  run(async () => {
-                    const args = { projectId: project.id, expected: project.version, name };
-                    await mutate(['project.rename', args], (commandId) =>
-                      workspace('project.rename', { ...args, commandId }),
-                    );
-                    const list = await workspace('project.list', {});
-                    setProjects(list);
-                    setProject(list.find((item) => item.id === project.id) ?? project);
-                  })
-                }
-              />
-              <NameForm
-                label="新分支名称"
-                button="创建空分支"
-                disabled={canWrite || archived}
-                onSave={(name) =>
-                  run(async () => {
-                    const args = { projectId: project.id, expected: project.version, name };
-                    await mutate(['branch.create', args], (commandId) =>
-                      workspace('branch.create', { ...args, commandId }),
-                    );
-                    setBranches(await workspace('branch.list', { projectId: project.id }));
-                  })
-                }
-              />
-              {branch && (
-                <NameForm
-                  key={branch.id}
-                  label="分支名称"
-                  button="更新分支名称"
-                  initial={branch.name}
-                  disabled={canWrite || archived}
-                  onSave={(name) =>
-                    run(async () => {
-                      const args = {
-                        projectId: project.id,
-                        branchId: branch.id,
-                        expected: branch.version,
-                        name,
-                      };
-                      await mutate(['branch.rename', args], (commandId) =>
-                        workspace('branch.rename', { ...args, commandId }),
-                      );
-                      const items = await workspace('branch.list', { projectId: project.id });
-                      setBranches(items);
-                      setBranch(items.find((item) => item.id === branch.id) ?? branch);
-                    })
+                  if (allowLeave()) {
+                    setProject(undefined);
+                    setBranch(undefined);
+                    setContent('');
+                    setDraft({ version: 0, content: '' });
                   }
-                />
-              )}
-            </details>
-            {archived && <p role="status">作品已归档 · 只读</p>}
-            <label className="work-row">
-              当前分支{' '}
-              <select
-                disabled={canWrite}
-                value={branch?.id ?? ''}
-                onChange={(event) => {
-                  const next = branches.find((item) => item.id === event.target.value);
-                  if (next && allowLeave()) void run(() => select(project, next));
                 }}
               >
-                {branches.map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                全部作品
+              </button>
+              <details className="workspace-manage-details">
+                <summary>管理作品与分支</summary>
+                <div className="workspace-manage-body">
+                  <button
+                    disabled={canWrite || dirty}
+                    onClick={() => {
+                      const op = archived ? 'project.unarchive' : 'project.archive';
+                      if (
+                        !window.confirm(
+                          archived ? '恢复此作品的编辑权限？' : '归档此作品？所有分支将变为只读。',
+                        )
+                      )
+                        return;
+                      void run(async () => {
+                        const args = {
+                          projectId: project.id,
+                          expected: project.version,
+                          confirmed: true as const,
+                        };
+                        await mutate([op, args], (commandId) => workspace(op, { ...args, commandId }));
+                        const list = await workspace('project.list', {});
+                        const current = list.find((item) => item.id === project.id);
+                        setProjects(list);
+                        if (current) setProject(current);
+                      });
+                    }}
+                  >
+                    {archived ? '恢复作品编辑' : '归档作品'}
+                  </button>
+                  <NameForm
+                    key={project.id}
+                    label="作品名称"
+                    button="更新作品名称"
+                    initial={project.name}
+                    disabled={canWrite || archived}
+                    onSave={(name) =>
+                      run(async () => {
+                        const args = { projectId: project.id, expected: project.version, name };
+                        await mutate(['project.rename', args], (commandId) =>
+                          workspace('project.rename', { ...args, commandId }),
+                        );
+                        const list = await workspace('project.list', {});
+                        setProjects(list);
+                        setProject(list.find((item) => item.id === project.id) ?? project);
+                      })
+                    }
+                  />
+                  <NameForm
+                    label="新分支名称"
+                    button="创建空分支"
+                    disabled={canWrite || archived}
+                    onSave={(name) =>
+                      run(async () => {
+                        const args = { projectId: project.id, expected: project.version, name };
+                        await mutate(['branch.create', args], (commandId) =>
+                          workspace('branch.create', { ...args, commandId }),
+                        );
+                        setBranches(await workspace('branch.list', { projectId: project.id }));
+                      })
+                    }
+                  />
+                  {branch && (
+                    <NameForm
+                      key={branch.id}
+                      label="分支名称"
+                      button="更新分支名称"
+                      initial={branch.name}
+                      disabled={canWrite || archived}
+                      onSave={(name) =>
+                        run(async () => {
+                          const args = {
+                            projectId: project.id,
+                            branchId: branch.id,
+                            expected: branch.version,
+                            name,
+                          };
+                          await mutate(['branch.rename', args], (commandId) =>
+                            workspace('branch.rename', { ...args, commandId }),
+                          );
+                          const items = await workspace('branch.list', { projectId: project.id });
+                          setBranches(items);
+                          setBranch(items.find((item) => item.id === branch.id) ?? branch);
+                        })
+                      }
+                    />
+                  )}
+                </div>
+              </details>
+            </div>
+            {archived && <p role="status">作品已归档 · 只读</p>}
             <nav className="work-row" aria-label="作品视图" hidden={page !== 'projects'}>
               <button aria-pressed={tab === 'draft'} onClick={() => setTab('draft')}>
                 草稿
