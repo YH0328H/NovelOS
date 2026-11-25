@@ -413,3 +413,73 @@ def test_strip_json_fence_and_strict_error_codes() -> None:
             record,
             "补充机制",
         )
+
+
+def test_creative_suggestions_verbatim_subclause_and_dedup() -> None:
+    @dataclass
+    class _PayloadProvider:
+        payload: object
+        name: str = "fake"
+        model: str = "fake-v3.2"
+
+        def generate(self, request: GenerationRequest) -> ProviderOutput:
+            del request
+            return ProviderOutput(json.dumps(self.payload, ensure_ascii=False))
+
+    draft = Blueprint.create(
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        "我想写一部都市科幻悬疑长篇《时锁城》。不要写成轻松搞笑风。",
+    )
+    provider = _PayloadProvider(
+        {
+            "intents": [
+                {
+                    "content": "写一部都市科幻悬疑长篇《时锁城》",
+                    "classification": "EXPLICIT",
+                    "source_text": "我想写一部都市科幻悬疑长篇《时锁城》",
+                    "confidence": 1.0,
+                },
+                {
+                    "content": "不要写成轻松搞笑风",
+                    "classification": "CONSTRAINT",
+                    "source_text": "不要写成轻松搞笑风。",
+                    "confidence": 1.0,
+                },
+            ]
+        }
+    )
+    service = CreativeSuggestions(ModelGateway(provider))
+    intents, _ = service.analyze(draft, draft.author_id, 1)
+    assert len(intents) == 2
+    assert intents[0].content == intents[0].source_text == "写一部都市科幻悬疑长篇《时锁城》"
+    assert intents[1].content == intents[1].source_text == "不要写成轻松搞笑风"
+
+    reviewed = draft.analyze(draft.author_id, 1, intents)
+    direction = {
+        "title": "冷峻调查",
+        "premise": "以悬疑视角切入时锁城",
+        "potential": "强悬念推进",
+        "risks": ["节奏偏慢"],
+        "questions": ["真相何时揭晓？"],
+        "intent_indices": [0, 1, 0],
+    }
+    provider.payload = {"directions": [direction, {**direction, "title": "双线逃亡", "intent_indices": [1, 1]}]}
+    suggestions, _ = service.propose(reviewed, draft.author_id, 2)
+    assert suggestions[0].intent_ids == (reviewed.intents[0].id, reviewed.intents[1].id)
+    assert suggestions[1].intent_ids == (reviewed.intents[1].id,)
+
+    # Paraphrased content for EXPLICIT must still be rejected as MODEL_EVIDENCE_MISMATCH.
+    provider.payload = {
+        "intents": [
+            {
+                "content": "创作一部都市悬疑小说",
+                "classification": "EXPLICIT",
+                "source_text": "我想写一部都市科幻悬疑长篇《时锁城》",
+                "confidence": 1.0,
+            }
+        ]
+    }
+    with pytest.raises(ModelError, match="MODEL_EVIDENCE_MISMATCH"):
+        service.analyze(draft, draft.author_id, 1)
