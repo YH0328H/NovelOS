@@ -4,6 +4,7 @@ import type {
   ResearchRevision,
   StoryKind,
 } from '../../../packages/shared-types/desktop-workspace';
+import { SearchIcon } from './NarrativeIcons';
 import { explain, workspace } from './workspace-api';
 import { recordHref, storyKindLabels, storyRoute } from './workspace-navigation';
 
@@ -121,14 +122,15 @@ export function SpatialSearch({
           void submit();
         }}
       >
-        <label>
-          检索当前范围{' '}
+        <label className="spatial-search-input-wrap">
+          <span className="sr-only">检索当前范围</span>
+          <SearchIcon />
           <input
             type="search"
             value={query}
             maxLength={120}
             disabled={busy}
-            placeholder="作品名、故事对象或研究资料"
+            placeholder="检索当前范围：作品名、故事对象或研究资料…"
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
         </label>
