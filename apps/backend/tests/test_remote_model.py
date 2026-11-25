@@ -368,3 +368,71 @@ def test_saved_model_is_encrypted_and_requires_fresh_session_permission(tmp_path
         assert call("model.saved")["data"] is None
     finally:
         session.close()
+
+
+def test_output_truncation_and_reasoning_token_bounds(tmp_path: Path) -> None:
+    from novelos_api.model_gateway import GenerationRequest, ModelError
+
+    default_req = GenerationRequest("Return JSON", "Input", {"type": "object"})
+    assert default_req.max_output_tokens == 4096
+    assert GenerationRequest("Return JSON", "Input", {"type": "object"}, max_output_tokens=16_384).max_output_tokens == 16_384
+    with pytest.raises(ValueError, match="Invalid generation request"):
+        GenerationRequest("Return JSON", "Input", {"type": "object"}, max_output_tokens=16_385)
+
+    class TruncatingService(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "choices": [
+                            {
+                                "finish_reason": "length",
+                                "message": {"role": "assistant", "reasoning_content": "thinking..."},
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 4096},
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TruncatingService)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    session = DesktopSessions(Profile(tmp_path.resolve()))
+    try:
+        provider = RemoteProvider(
+            f"http://127.0.0.1:{server.server_address[1]}/v1",
+            "secret-key",
+            "reasoning-model",
+            True,
+        )
+        with pytest.raises(ModelError, match="MODEL_OUTPUT_TRUNCATED"):
+            provider.generate(default_req)
+
+        credential, _ = session.issue("main", None)
+        base = {"op": "workspace", "window": "main", "credential": credential}
+        assert _request(
+            session,
+            {
+                **base,
+                "request": {
+                    "op": "model.set",
+                    "baseUrl": f"http://127.0.0.1:{server.server_address[1]}/v1",
+                    "model": "reasoning-model",
+                    "key": "secret-key",
+                    "allowWork": True,
+                },
+            },
+        )["ok"]
+        tested = _request(session, {**base, "request": {"op": "model.test", "confirmed": True}})
+        assert tested == {"ok": False, "error": "MODEL_OUTPUT_TRUNCATED"}
+    finally:
+        session.close()
+        server.shutdown()
+        server.server_close()

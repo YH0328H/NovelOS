@@ -74,6 +74,8 @@ class OllamaProvider:
         }
         data = _request("POST", "/api/chat", port=self._port, timeout=self._timeout,
                         request=request, body=json.dumps(payload).encode())
+        if isinstance(data, dict) and data.get("done_reason") == "length":
+            raise ModelError("MODEL_OUTPUT_TRUNCATED")
         if (
             not isinstance(data, dict)
             or data.get("model") != self.model

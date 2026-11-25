@@ -25,11 +25,11 @@ class GenerationRequest:
     instruction: str
     input_text: str
     schema: JsonObject
-    max_output_tokens: int = 2048
+    max_output_tokens: int = 4096
     deadline: float | None = None
 
     def __post_init__(self) -> None:
-        if not self.instruction or not self.input_text or not 1 <= self.max_output_tokens <= 4096:
+        if not self.instruction or not self.input_text or not 1 <= self.max_output_tokens <= 16_384:
             raise ValueError("Invalid generation request")
         if len(self.instruction) > 8192 or len(self.input_text) > 65_536:
             raise ValueError("Generation request exceeds the input limit")

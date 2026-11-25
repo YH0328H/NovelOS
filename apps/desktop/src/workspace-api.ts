@@ -37,6 +37,7 @@ const errors: Record<string, string> = {
   MODEL_UNAVAILABLE: '所选模型不可用，或未返回有效结果。请检查模型设置；你仍可继续手动编辑。',
   MODEL_AUTH: '模型服务拒绝了凭据。请检查 API Key 和模型权限。',
   MODEL_RATE_LIMIT: '模型服务限制了请求。请检查额度或稍后重试。',
+  MODEL_OUTPUT_TRUNCATED: '模型输出达到长度上限被截断（若使用推理模型，思考过程可能占满输出额度）。',
   MODEL_REMOTE_DISABLED: '当前远程连接只允许测试。请在模型设置中授权远程处理作品内容。',
   MODEL_LOCAL_UNREACHABLE: '无法连接本机 Ollama。',
   MODEL_LOCAL_NOT_INSTALLED: '所选模型不在 Ollama 的本地已安装列表中。',

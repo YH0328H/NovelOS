@@ -788,6 +788,7 @@ def _request(
                 in {
                     "MODEL_AUTH",
                     "MODEL_RATE_LIMIT",
+                    "MODEL_OUTPUT_TRUNCATED",
                     "MODEL_REMOTE_DISABLED",
                     "MODEL_LOCAL_UNREACHABLE",
                     "MODEL_LOCAL_NOT_INSTALLED",

@@ -141,6 +141,14 @@ class RemoteProvider:
             conn.close()
 
         if (
+            isinstance(data, dict)
+            and isinstance(choices := data.get("choices"), list)
+            and len(choices) == 1
+            and isinstance(choice := choices[0], dict)
+            and choice.get("finish_reason") == "length"
+        ):
+            raise ModelError("MODEL_OUTPUT_TRUNCATED")
+        if (
             not isinstance(data, dict)
             or not isinstance(choices := data.get("choices"), list)
             or len(choices) != 1
