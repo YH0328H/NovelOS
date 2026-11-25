@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChapterContext, ChapterSource, ContinuityCategory, ContinuityReview, DesktopOperations } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
+import { summarizeContextManifest } from './writing-workbench';
 
 type Target = DesktopOperations['story.continuityStart'][0];
 
@@ -34,19 +35,52 @@ export function continuityLabel(finding: ContinuityReview['findings'][number]) {
   return categoryLabels[finding.category ?? (finding.source.authority === 'applied_canon' ? 'canon_conflict' : 'author_decision')];
 }
 
+export function ContextManifestSummary({ manifest, sources }: {
+  manifest: ChapterContext['manifest']; sources: ChapterSource[];
+}) {
+  const digest = summarizeContextManifest(manifest, sources);
+  return (
+    <div className="cie-manifest-summary" aria-label="CIE 上下文摘要">
+      <div className="work-row">
+        <strong>上下文编译摘要</strong>
+        <span className="workbench-pill">
+          {digest.bytesUsed} / {digest.byteBudget} 字节（{digest.budgetPercent}%）
+        </span>
+        {digest.knowledgePackName && <span className="workbench-pill">知识包：{digest.knowledgePackName}</span>}
+      </div>
+      <div className="cie-layer-grid">
+        {digest.layers.map((item) => (
+          <div className="cie-layer-chip" key={item.layer}>
+            <span>{item.label}</span>
+            <strong>{item.count} 项</strong>
+          </div>
+        ))}
+      </div>
+      <div className="work-row cie-flags">
+        <span className={digest.omittedCount ? 'workbench-pill warn' : 'workbench-pill'}>
+          预算省略：{digest.omittedCount} 项
+        </span>
+        <span className={digest.conflictCount ? 'workbench-pill warn' : 'workbench-pill'}>
+          版本冲突：{digest.conflictCount} 项
+        </span>
+        <span className="workbench-pill">视角隐藏事实：{digest.withheldFacts} 项</span>
+      </div>
+    </div>
+  );
+}
+
 export function ContextSources({ manifest, sources, scope, compiled = false }: {
   manifest: ChapterContext['manifest']; sources: ChapterSource[]; compiled?: boolean;
   scope: Pick<Target, 'projectId' | 'branchId'> & { chapterId: string };
 }) {
   function describe(source: ChapterSource) {
-    return `${sourceLabel[source.reason]} · ${source.source_id} · 版本 ${source.source_version}`
+    return `[${source.layer}] ${sourceLabel[source.reason]} · ${source.source_id.slice(0, 8)} · 版本 ${source.source_version}`
       + (source.unknown_to_viewpoint ? ' · 视角人物未知' : '')
       + (source.reason === 'related_research' && source.pack_version !== undefined ? ` · 知识包版本 ${source.pack_version}` : '');
   }
   return <details>
     <summary>{compiled ? '已编译来源' : '发送给模型的来源'} · {sources.length} 项</summary>
-    <p>上下文编译：{manifest.bytes_used} / {manifest.byte_budget} 字节</p>
-    {manifest.knowledge_pack && <p>限定知识包：{manifest.knowledge_pack.name} · 版本 {manifest.knowledge_pack.version}</p>}
+    <ContextManifestSummary manifest={manifest} sources={sources} />
     {!!sources.length && <ul>{sources.map((source, index) => <li key={`${source.source_id}:${source.source_version}:${index}`}>
       {describe(source)} <ContextOriginal scope={scope} source={source} />
     </li>)}</ul>}
@@ -56,7 +90,7 @@ export function ContextSources({ manifest, sources, scope, compiled = false }: {
     </details>}
     {!!manifest.viewpoint?.withheld_facts && <p>编译时排除角色未知事实 {manifest.viewpoint.withheld_facts} 项</p>}
     {manifest.conflicts?.map((item) => <p key={item.entity_id}>
-      版本差异：档案 {item.entity_id} · 草稿 {item.draft_version} / 正式 {item.canon_version} · 草稿未纳入
+      版本差异：档案 {item.entity_id.slice(0, 8)} · 草稿 {item.draft_version} / 正式 {item.canon_version} · 草稿未纳入
     </p>)}
   </details>;
 }
@@ -127,7 +161,19 @@ function ContextOriginal({ scope, source }: {
   </>;
 }
 
-export function ChapterContinuity({ target, canCheck, dirty }: { target: Target; canCheck: boolean; dirty: boolean }) {
+export function ChapterContinuity({
+  target,
+  canCheck,
+  dirty,
+  onLocateQuote,
+  activeQuote,
+}: {
+  target: Target;
+  canCheck: boolean;
+  dirty: boolean;
+  onLocateQuote?: (quote: string, label: string) => void;
+  activeQuote?: string;
+}) {
   const [review, setReview] = useState<ContinuityReview>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -165,32 +211,57 @@ export function ChapterContinuity({ target, canCheck, dirty }: { target: Target;
     }
   }
 
+  const staleReview = review !== undefined && review.revision !== target.revision;
+
   return (
-    <section aria-label="章节连贯性检查">
-      <button type="button" disabled={!canCheck || dirty || busy} onClick={() => void run()}>
-        检查已保存正文
-      </button>
+    <section className="continuity-panel" aria-label="章节连贯性检查">
+      <div className="work-row">
+        <button type="button" disabled={!canCheck || dirty || busy} onClick={() => void run()}>
+          {staleReview ? '一键重新审阅新版正文' : review ? '重新检查已保存正文' : '检查已保存正文'}
+        </button>
+        {dirty && <span className="workbench-pill warn">请先保存正文后再审阅</span>}
+      </div>
       {busy && <p role="status">正在检查章节连贯性…</p>}
       {error && <p role="alert">{error}</p>}
       {review && (
         <>
           <p role="status">
-            正文版本 {review.revision} · {review.trace.model}
-            {review.revision !== target.revision ? ' · 旧版本结果' : dirty ? ' · 不含未保存修改' : ''}
+            审阅结果：正文版本 {review.revision} · {review.trace.model}
+            {staleReview ? `（当前已保存版本 ${target.revision}，可一键重新审阅）` : dirty ? '（不含当前未保存修改）' : ''}
           </p>
           {!review.findings.length && <p>模型在本次检查的资料中未发现明显冲突。</p>}
           <ContextSources manifest={review.manifest} sources={review.sources}
             scope={{ projectId: target.projectId, branchId: target.branchId, chapterId: target.id }} />
-          <ul>
-            {review.findings.map((finding, index) => (
-              <li key={index}>
-                <strong>{continuityLabel(finding)}</strong>
-                <p>{finding.detail}</p>
-                <p>正文：<q>{finding.manuscript_quote}</q></p>
-                <p>{sourceLabel[finding.source.reason]} · 版本 {finding.source.source_version}：<q>{finding.source_quote}</q></p>
-              </li>
-            ))}
-          </ul>
+          {!!review.findings.length && (
+            <ul className="continuity-findings">
+              {review.findings.map((finding, index) => {
+                const category = finding.category ?? (finding.source.authority === 'applied_canon' ? 'canon_conflict' : 'author_decision');
+                const label = continuityLabel(finding);
+                const selected = activeQuote === finding.manuscript_quote;
+                return (
+                  <li className={`continuity-card continuity-${category}${selected ? ' is-selected' : ''}`} key={index}>
+                    <div className="work-row">
+                      <span className={`continuity-badge badge-${category}`}>{label}</span>
+                      <small>{sourceLabel[finding.source.reason]} · 版本 {finding.source.source_version}</small>
+                    </div>
+                    <p>{finding.detail}</p>
+                    <p className="continuity-quote"><strong>正文原句：</strong><q>{finding.manuscript_quote}</q></p>
+                    <p className="continuity-quote"><strong>来源依据：</strong><q>{finding.source_quote}</q></p>
+                    {onLocateQuote && (
+                      <div className="work-row">
+                        <button
+                          type="button"
+                          onClick={() => onLocateQuote(finding.manuscript_quote, label)}
+                        >
+                          {selected ? '再次定位正文原句' : '在正文中定位高亮'}
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </>
       )}
     </section>

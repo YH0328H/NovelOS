@@ -64,7 +64,9 @@ function BlueprintHistory({ scope, head }: { scope: Scope; head: Blueprint }) {
       <h3>版本 {version.version} · {states[version.status]}</h3>
       <label>原始创意<textarea readOnly rows={4} value={version.source_text} /></label>
       {!!version.intents.length && <section aria-label="历史意图"><h4>意图</h4><ul>
-        {version.intents.map(({ id, input }) => <li key={id}>{classes[input.classification]}：{input.content}
+        {version.intents.map(({ id, input }) => <li key={id}>
+          <span className={`intent-badge intent-${input.classification}`}>{classes[input.classification]}</span>{' '}
+          {input.content}
           {input.source_text && <> · <q>{input.source_text}</q></>}</li>)}
       </ul></section>}
       {!!version.directions.length && <section aria-label="历史方向"><h4>创作方向</h4><ul>
@@ -328,8 +330,13 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                     all.map((value, i) => (i === index ? { ...value, ...update } : value)),
                   );
                 return (
-                  <fieldset key={index} disabled={writeDisabled}>
-                    <legend>意图 {index + 1}</legend>
+                  <fieldset key={index} disabled={writeDisabled} className={`intent-fieldset intent-${item.classification}`}>
+                    <legend>
+                      意图 {index + 1} ·{' '}
+                      <span className={`intent-badge intent-${item.classification}`}>
+                        {classes[item.classification]}
+                      </span>
+                    </legend>
                     <label>
                       分类
                       <select
@@ -406,11 +413,14 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                 <h3>意图与原文依据</h3>
                 <dl>
                   {entry.intents.map(({ id, input }) => (
-                    <div key={id}>
+                    <div key={id} className="intent-item-row">
                       <dt>
-                        {classes[input.classification]} · {input.content}
+                        <span className={`intent-badge intent-${input.classification}`}>
+                          {classes[input.classification]}
+                        </span>{' '}
+                        {input.content}
                       </dt>
-                      <dd>{input.source_text}</dd>
+                      <dd>原文依据：{input.source_text}</dd>
                     </div>
                   ))}
                 </dl>
@@ -439,14 +449,30 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                   );
                 }}
               >
-                <h3>手动整理方向</h3>
-                <button
-                  type="button"
-                  disabled={writeDisabled}
-                  onClick={() => suggest('directions')}
-                >
-                  生成方向建议
-                </button>
+                <h3>{entry.status === 'PROPOSED' ? '编辑或重生成方向候选' : '手动整理方向'}</h3>
+                <div className="work-row">
+                  <button
+                    type="button"
+                    disabled={writeDisabled}
+                    onClick={() => suggest('directions')}
+                  >
+                    {entry.status === 'PROPOSED' ? '重新生成方向建议' : '生成方向建议'}
+                  </button>
+                  {entry.status === 'PROPOSED' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setDirections(
+                          current.length ? current.map(({ input }) => input) : [newDirection(), newDirection()],
+                        );
+                        setEditingDirections(false);
+                      }}
+                    >
+                      取消修改
+                    </button>
+                  )}
+                </div>
                 {directions.map((item, index) => {
                   const change = (update: Partial<DirectionInput>) =>
                     setDirections((all) =>
@@ -519,7 +545,10 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                                 })
                               }
                             />{' '}
-                            {classes[input.classification]} · {input.content}
+                            <span className={`intent-badge intent-${input.classification}`}>
+                              {classes[input.classification]}
+                            </span>{' '}
+                            {input.content}
                           </label>
                         ))}
                       </div>
@@ -559,11 +588,23 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
           {entry.status === 'PROPOSED' && !editingDirections && (
             <section>
               <div className="work-row">
-                <h3>方向候选</h3>
+                <h3>方向候选（第 {entry.generation} 轮）</h3>
                 {!readOnly && (
-                  <button type="button" disabled={busy} onClick={() => setEditingDirections(true)}>
-                    修改方向候选
-                  </button>
+                  <>
+                    <button type="button" disabled={busy} onClick={() => setEditingDirections(true)}>
+                      修改方向候选
+                    </button>
+                    <button
+                      type="button"
+                      disabled={writeDisabled}
+                      onClick={() => {
+                        setEditingDirections(true);
+                        suggest('directions');
+                      }}
+                    >
+                      重新生成方向
+                    </button>
+                  </>
                 )}
               </div>
               <ol className="blueprint-directions">
@@ -657,6 +698,29 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                     );
                   }}
                 >
+                  <div className="work-row">
+                    <span className="workbench-pill">
+                      已选 {selected.length} 个方向{selected.length > 1 ? '（将组合确认）' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy || !selected.length}
+                      onClick={() => {
+                        const chosen = current.filter((item) => selected.includes(item.id));
+                        const composed = chosen
+                          .map(
+                            (item) =>
+                              `【${item.input.title}】\n核心设想：${item.input.premise}\n叙事潜力：${item.input.potential}` +
+                              (item.input.questions.length ? `\n待确认：${item.input.questions.join('；')}` : ''),
+                          )
+                          .join('\n\n');
+                        if (text.trim() && !window.confirm('用所选方向组合内容覆盖当前确认正文？')) return;
+                        setText(composed);
+                      }}
+                    >
+                      按所选方向填充确认正文
+                    </button>
+                  </div>
                   <label>
                     作者确认正文
                     <textarea
@@ -674,8 +738,12 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
             </section>
           )}
           {entry.confirmed_text && (
-            <section>
+            <section className="blueprint-confirmed">
               <h3>作者确认的蓝图</h3>
+              <p className="workbench-editor-footer">
+                版本 {entry.version} · 第 {entry.generation} 轮方向
+                {entry.confirmed_at ? ` · 确认于 ${new Date(entry.confirmed_at).toLocaleString()}` : ''}
+              </p>
               <pre>{entry.confirmed_text}</pre>
               {entry.replacement && (
                 <p>
@@ -683,15 +751,24 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                 </p>
               )}
               <p>所选方向：{entry.selected.map(directionName).join('、')}</p>
-              <h4>意图锚点</h4>
+              <h4>意图确认溯源（锚点）</h4>
               <ul>
-                {entry.anchors.map((anchor) => (
-                  <li key={anchor.id}>
-                    {intentName(anchor.intent_id)}
-                    {anchor.direction_ids.length > 0 &&
-                      ` · ${anchor.direction_ids.map(directionName).join('、')}`}
-                  </li>
-                ))}
+                {entry.anchors.map((anchor) => {
+                  const found = entry.intents.find((item) => item.id === anchor.intent_id);
+                  return (
+                    <li key={anchor.id}>
+                      {found && (
+                        <span className={`intent-badge intent-${found.input.classification}`}>
+                          {classes[found.input.classification]}
+                        </span>
+                      )}{' '}
+                      {intentName(anchor.intent_id)}
+                      {found?.input.source_text && <>（原文：<q>{found.input.source_text}</q>）</>}
+                      {anchor.direction_ids.length > 0 &&
+                        ` → ${anchor.direction_ids.map(directionName).join('、')}`}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

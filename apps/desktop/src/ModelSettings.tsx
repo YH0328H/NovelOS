@@ -216,6 +216,9 @@ export function ModelSettings() {
             />{' '}
             允许主动发起的模型任务向此服务发送所需作品内容
           </label>
+          <p>
+            未勾选时仅允许执行「测试连接」，写作、审阅与创意分析会返回未授权提示。若使用带思考过程的推理模型，其思考内容会占用输出上限额度；如遇输出截断，建议换用非推理模型或输出上限更高的模型。
+          </p>
           <details>
             <summary>兼容设置</summary>
             <label>输出上限字段 <select value={form.tokenLimitField ?? 'max_completion_tokens'}
@@ -225,6 +228,9 @@ export function ModelSettings() {
             </select></label>
             <label><input type="checkbox" checked={form.jsonMode ?? true}
               onChange={(event) => setForm({ ...form, jsonMode: event.currentTarget.checked })} /> 向服务请求 JSON 模式</label>
+            <p>
+              推荐参数：标准 OpenAI 及新版兼容接口使用默认的 <code>max_completion_tokens</code> 并开启 JSON 模式；部分旧版接口或中转服务不支持上述字段时，可改为 <code>max_tokens</code> 或取消勾选 JSON 模式（关闭后仍会严格校验 JSON 结构与原文精确引用）。
+            </p>
           </details>
           <label><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.currentTarget.checked)} /> 加密保存到此电脑</label>
           <button disabled={!form.key.trim()}>{remember ? '保存并应用' : '应用到当前会话'}</button>

@@ -826,7 +826,9 @@ class WorkflowExecutor:
                                 else known_error
                                 if known_error in ("WORKFLOW_BUDGET", "WORKFLOW_SHARED_BUDGET",
                                                    "MODEL_LOCAL_NOT_INSTALLED", "MODEL_LOCAL_UNREACHABLE",
-                                                   "MODEL_AUTH", "MODEL_RATE_LIMIT", "WORKFLOW_CONTEXT_LIMIT",
+                                                   "MODEL_AUTH", "MODEL_RATE_LIMIT", "MODEL_OUTPUT_TRUNCATED",
+                                                   "MODEL_INVALID_RESPONSE", "MODEL_EVIDENCE_MISMATCH",
+                                                   "WORKFLOW_CONTEXT_LIMIT",
                                                    "CONTINUITY_INPUT_LIMIT",
                                                    "WORKFLOW_CAPABILITY_RESTRICTED", "WORKFLOW_KNOWLEDGE_PACK_EMPTY")
                                 else "FORBIDDEN"

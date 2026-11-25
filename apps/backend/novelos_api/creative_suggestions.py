@@ -67,13 +67,17 @@ class CreativeSuggestions:
             )
         )
         try:
+            parsed_intents = _Intents.model_validate_json(output).intents
+        except ValidationError as exc:
+            raise ModelError("MODEL_INVALID_RESPONSE") from exc
+        try:
             result = tuple(
                 IntentInput(item.content, item.classification, item.source_text, item.confidence)
-                for item in _Intents.model_validate_json(output).intents
+                for item in parsed_intents
             )
             blueprint.analyze(actor, expected, result)
-        except (ValidationError, ValueError) as exc:
-            raise ModelError("Invalid or ungrounded model intent suggestion") from exc
+        except ValueError as exc:
+            raise ModelError("MODEL_EVIDENCE_MISMATCH") from exc
         return result, trace
 
     def propose(
@@ -111,6 +115,9 @@ class CreativeSuggestions:
         )
         try:
             parsed = _Directions.model_validate_json(output).directions
+        except ValidationError as exc:
+            raise ModelError("MODEL_INVALID_RESPONSE") from exc
+        try:
             if any(
                 not 0 <= index < len(blueprint.intents)
                 for item in parsed
@@ -129,6 +136,6 @@ class CreativeSuggestions:
                 for item in parsed
             )
             blueprint.propose(actor, expected, result)
-        except (ValidationError, ValueError) as exc:
-            raise ModelError("Invalid or ungrounded model direction suggestion") from exc
+        except ValueError as exc:
+            raise ModelError("MODEL_EVIDENCE_MISMATCH") from exc
         return result, trace

@@ -71,11 +71,11 @@ def check_chapter(
     try:
         result = ContinuityResult.model_validate_json(raw)
     except ValidationError as exc:
-        raise ModelError("Invalid continuity response") from exc
+        raise ModelError("MODEL_INVALID_RESPONSE") from exc
     findings = []
     for finding in result.findings:
         if finding.source >= len(sources):
-            raise ModelError("Continuity source not in snapshot")
+            raise ModelError("MODEL_EVIDENCE_MISMATCH")
         source = sources[finding.source]
         canon = source["authority"] == "applied_canon"
         category = finding.category
@@ -93,7 +93,7 @@ def check_chapter(
             or finding.manuscript_quote not in manuscript
             or not _contains(source["content"], finding.source_quote)
         ):
-            raise ModelError("Continuity evidence not in snapshot")
+            raise ModelError("MODEL_EVIDENCE_MISMATCH")
         findings.append(
             {
                 **finding.model_dump(exclude={"source", "category"}),

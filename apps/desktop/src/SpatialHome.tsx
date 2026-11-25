@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { Branch, Project } from '../../../packages/shared-types/desktop-workspace';
+import type { Branch, CommandBranchOverview, Project } from '../../../packages/shared-types/desktop-workspace';
 import { navigation, type WorkspacePage } from './workspace-navigation';
 import { SpatialObjects } from './SpatialObjects';
 import { SpatialSearch } from './SpatialSearch';
+import { OnboardingGuide } from './OnboardingGuide';
+import { workspace } from './workspace-api';
+import {
+  detectSpatialFallback,
+  probeWebGLAvailable,
+  SPATIAL_VIEWPOINTS,
+  type SpatialDomainId,
+  type SpatialViewpointId,
+} from './spatial-capabilities';
 
 const domains = [
   {
     id: 'works',
     title: '作品',
+    subtitle: '作品库、设定、人物、剧情与审批',
     links: [
       'projects',
       'world',
@@ -19,11 +29,11 @@ const domains = [
       'outcomes',
     ],
   },
-  { id: 'knowledge', title: '知识', links: ['research'] },
-  { id: 'creation', title: '创作', links: ['studio', 'writing'] },
-  { id: 'intelligence', title: '智能', links: ['command', 'agents', 'advisor', 'memory'] },
-  { id: 'experience', title: '经验与风格', links: ['style'] },
-] as const satisfies ReadonlyArray<{ id: string; title: string; links: readonly WorkspacePage[] }>;
+  { id: 'knowledge', title: '知识', subtitle: '研究资料、查证与知识包', links: ['research', 'extensions'] },
+  { id: 'creation', title: '创作', subtitle: '创意蓝图与三栏写作工作台', links: ['studio', 'writing'] },
+  { id: 'intelligence', title: '智能', subtitle: 'Command Center、Agent、顾问与记忆', links: ['command', 'agents', 'advisor', 'memory'] },
+  { id: 'experience', title: '经验与风格', subtitle: '四层风格档案与协同演进', links: ['style', 'settings'] },
+] as const satisfies ReadonlyArray<{ id: SpatialDomainId; title: string; subtitle: string; links: readonly WorkspacePage[] }>;
 
 type Props = {
   visible: boolean;
@@ -86,8 +96,21 @@ export function SpatialHome({
 }: Props) {
   const [preferredLayout, setPreferredLayout] = useState<'space' | 'list'>();
   const [compact, setCompact] = useState(() => window.matchMedia(compactQuery).matches);
-  const layout = preferredLayout ?? (compact ? 'list' : 'space');
-  const [selected, setSelected] = useState<(typeof domains)[number]['id']>();
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+  const [webglAvailable] = useState(() => probeWebGLAvailable());
+  const lowPerformance =
+    typeof navigator !== 'undefined' &&
+    ((typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 2) ||
+      ('deviceMemory' in navigator &&
+        typeof (navigator as Navigator & { deviceMemory?: number }).deviceMemory === 'number' &&
+        ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 2));
+  const fallback = detectSpatialFallback({ compact, reducedMotion, lowPerformance, webglAvailable });
+  const layout = preferredLayout ?? fallback.defaultLayout;
+  const [selected, setSelected] = useState<SpatialDomainId>();
+  const [viewpoint, setViewpoint] = useState<SpatialViewpointId>('overview');
+  const [snapshot, setSnapshot] = useState<CommandBranchOverview[]>();
   const [query, setQuery] = useState('');
   const [camera, setCamera] = useState(initialCamera);
   const [dragging, setDragging] = useState(false);
@@ -104,10 +127,51 @@ export function SpatialHome({
 
   useEffect(() => {
     const media = window.matchMedia(compactQuery);
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const sync = () => setCompact(media.matches);
+    const syncMotion = () => setReducedMotion(motion.matches);
     media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
+    motion.addEventListener('change', syncMotion);
+    return () => {
+      media.removeEventListener('change', sync);
+      motion.removeEventListener('change', syncMotion);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!active || !visible) {
+      setSnapshot(undefined);
+      return;
+    }
+    let mounted = true;
+    void workspace('runtime.overview', {})
+      .then((rows) => {
+        if (mounted) setSnapshot(rows);
+      })
+      .catch(() => {
+        if (mounted) setSnapshot(undefined);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [active, visible, projectId, branchId]);
+
+  const activeBranchSnapshot = snapshot?.find(
+    (item) => item.projectId === projectId && item.branchId === branchId,
+  );
+  const totalApprovals = activeBranchSnapshot
+    ? activeBranchSnapshot.approvals
+    : (snapshot?.reduce((sum, item) => sum + item.approvals, 0) ?? 0);
+  const totalWorkflows = activeBranchSnapshot
+    ? activeBranchSnapshot.running + activeBranchSnapshot.queued + activeBranchSnapshot.reviewing
+    : (snapshot?.reduce((sum, item) => sum + item.running + item.queued + item.reviewing, 0) ?? 0);
+
+  function selectViewpoint(id: SpatialViewpointId) {
+    const preset = SPATIAL_VIEWPOINTS.find((item) => item.id === id) ?? SPATIAL_VIEWPOINTS[0];
+    setViewpoint(preset.id);
+    setCamera(preset.camera);
+    setSelected(preset.id === 'overview' ? undefined : preset.id);
+  }
 
   useEffect(() => {
     if (visible && returnFocus.current) {
@@ -203,7 +267,13 @@ export function SpatialHome({
       );
     } else if (event.key === '0') {
       event.preventDefault();
-      setCamera(initialCamera);
+      selectViewpoint('overview');
+    } else if (['1', '2', '3', '4', '5'].includes(event.key)) {
+      const targetView = SPATIAL_VIEWPOINTS.find((item) => item.shortcut === event.key);
+      if (targetView) {
+        event.preventDefault();
+        selectViewpoint(targetView.id);
+      }
     } else if (event.target === event.currentTarget) {
       const delta = {
         ArrowLeft: [32, 0],
@@ -248,11 +318,23 @@ export function SpatialHome({
       <div className="work-row spatial-toolbar" aria-label="空间工具栏">
         <div className="work-row" role="group" aria-label="导航布局">
           <button aria-pressed={layout === 'space'} onClick={() => setPreferredLayout('space')}>
-            空间
+            空间视图
           </button>
           <button aria-pressed={layout === 'list'} onClick={() => setPreferredLayout('list')}>
-            列表
+            2D 列表（等价）
           </button>
+        </div>
+        <div className="work-row" role="group" aria-label="五域视角快捷切换">
+          {SPATIAL_VIEWPOINTS.map((vp) => (
+            <button
+              key={vp.id}
+              type="button"
+              aria-pressed={viewpoint === vp.id}
+              onClick={() => selectViewpoint(vp.id)}
+            >
+              {vp.label}
+            </button>
+          ))}
         </div>
         <label>
           作品{' '}
@@ -292,6 +374,12 @@ export function SpatialHome({
         <a href="#/projects">进入作品库</a>
         <a href="#/command">Command Center</a>
       </div>
+      {fallback.reason && !preferredLayout && (
+        <p className="workbench-editor-footer" role="status">{fallback.reason}</p>
+      )}
+      {active && projects.length === 0 && (
+        <OnboardingGuide hasProject={false} projectSelected={false} />
+      )}
       <SpatialSearch
         projectId={projectId}
         branchId={branchId}
@@ -365,27 +453,44 @@ export function SpatialHome({
                 </svg>
               )}
               <div className="spatial-core">
-                <strong>NovelOS</strong>
+                <strong>NovelOS 核心中枢</strong>
                 <span title={scopeLabel}>{scopeLabel ?? '未选择作品'}</span>
+                {active && snapshot && (
+                  <small>
+                    {projects.length} 部作品 · 待审批 {totalApprovals} · 活动工作流 {totalWorkflows}
+                  </small>
+                )}
               </div>
               <nav aria-label="创作领域" onKeyDown={moveFocus}>
-                {domains.map(({ id, title }) => (
-                  <button
-                    key={id}
-                    className={`spatial-anchor spatial-anchor-${id}`}
-                    type="button"
-                    ref={(element) => {
-                      if (element) anchors.current.set(id, element);
-                      else anchors.current.delete(id);
-                    }}
-                    aria-pressed={id === selected}
-                    aria-controls="spatial-detail"
-                    onClick={() => setSelected(id)}
-                    onDoubleClick={() => firstDetailLink.current?.focus()}
-                  >
-                    {title}
-                  </button>
-                ))}
+                {domains.map(({ id, title, subtitle }) => {
+                  const badge =
+                    !active || !snapshot
+                      ? null
+                      : id === 'works'
+                        ? `${projects.length} 作品 · ${totalApprovals} 待批`
+                        : id === 'intelligence'
+                          ? `${totalWorkflows} 活动任务`
+                          : null;
+                  return (
+                    <button
+                      key={id}
+                      className={`spatial-anchor spatial-anchor-${id}`}
+                      type="button"
+                      ref={(element) => {
+                        if (element) anchors.current.set(id, element);
+                        else anchors.current.delete(id);
+                      }}
+                      aria-pressed={id === selected}
+                      aria-controls="spatial-detail"
+                      onClick={() => selectViewpoint(id)}
+                      onDoubleClick={() => firstDetailLink.current?.focus()}
+                      title={subtitle}
+                    >
+                      <span>{title}</span>
+                      {badge && <small className="spatial-anchor-badge">{badge}</small>}
+                    </button>
+                  );
+                })}
               </nav>
             </div>
           </div>

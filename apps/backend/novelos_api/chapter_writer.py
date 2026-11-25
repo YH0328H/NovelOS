@@ -70,9 +70,9 @@ def draft_chapter(
     try:
         result = WriterResult.model_validate_json(raw).text
     except ValidationError as exc:
-        raise ModelError("Invalid chapter draft response") from exc
+        raise ModelError("MODEL_INVALID_RESPONSE") from exc
     if not result.strip() or "\0" in result:
-        raise ModelError("Empty or invalid chapter draft response")
+        raise ModelError("MODEL_INVALID_RESPONSE")
     return {
         "text": result,
         "context": context,

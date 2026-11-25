@@ -1,10 +1,19 @@
 """Provider-independent contract for bounded structured generation."""
 
+import re
 from dataclasses import asdict, dataclass
 from json import dumps
 from time import monotonic
 from typing import Protocol
 from uuid import UUID, uuid4
+
+_JSON_FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```$", re.DOTALL | re.IGNORECASE)
+
+
+def strip_json_fence(raw: str) -> str:
+    """Strip a single outer Markdown JSON code fence without extracting from surrounding prose."""
+    match = _JSON_FENCE.fullmatch(raw.strip())
+    return match.group(1).strip() if match is not None else raw
 
 
 class ModelError(RuntimeError):
@@ -84,9 +93,12 @@ class ModelGateway:
     def generate(self, request: GenerationRequest) -> tuple[str, ModelTrace]:
         call_id, started = uuid4(), monotonic()
         output = self._provider.generate(request)
-        if not output.text.strip() or len(output.text) > 131_072:
-            raise ModelError("Invalid model output size")
-        return output.text, ModelTrace(
+        if len(output.text) > 131_072:
+            raise ModelError("MODEL_INVALID_RESPONSE")
+        text = strip_json_fence(output.text)
+        if not text.strip():
+            raise ModelError("MODEL_INVALID_RESPONSE")
+        return text, ModelTrace(
             call_id,
             self._provider.name,
             self._provider.model,

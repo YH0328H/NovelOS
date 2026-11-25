@@ -11,6 +11,7 @@ import { explain, workspace } from './workspace-api';
 import { ChapterWriter } from './ChapterWriter';
 import { EntityCanon } from './EntityCanon';
 import { LinkedMediaPreview } from './BranchMedia';
+import { ManuscriptImport } from './ManuscriptImport';
 
 type Scope = { projectId: string; branchId: string };
 type LinkRule = { name: string; kind: StoryKind; min: number; max: number };
@@ -134,6 +135,10 @@ export function StoryWorkspace({
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [railTab, setRailTab] = useState<'chapters' | 'arcs'>('chapters');
+  const [arcs, setArcs] = useState<StoryDraftRevision[]>([]);
+  const [arcsLoaded, setArcsLoaded] = useState(false);
+  const [arcFilter, setArcFilter] = useState('');
   const pending = useRef<{ fingerprint: string; commandId: string } | null>(null);
   const editor = useRef<HTMLElement>(null);
   const open = (item?: StoryDraftRevision, kind = category) => {
@@ -196,10 +201,31 @@ export function StoryWorkspace({
     setCursor(next);
   }
 
+  useEffect(() => {
+    if (!chaptersOnly) return;
+    let mounted = true;
+    void workspace('story.listKind', { projectId, branchId, kind: 'story_arc', after: null })
+      .then(({ items }) => {
+        if (mounted) {
+          setArcs(items);
+          setArcsLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (mounted) setArcsLoaded(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [projectId, branchId, chaptersOnly]);
+
   const links = Object.entries(rules[draft.kind] ?? {});
-  const visible = records.filter((item) => item.kind === category).sort(
-    (a, b) => (a.order ?? -1) - (b.order ?? -1) || (a.id < b.id ? -1 : a.id === b.id ? 0 : 1),
-  );
+  const visible = records
+    .filter((item) => item.kind === category)
+    .filter((item) => !chaptersOnly || !arcFilter || (item.references.arc ?? []).includes(arcFilter))
+    .sort(
+      (a, b) => (a.order ?? -1) - (b.order ?? -1) || (a.id < b.id ? -1 : a.id === b.id ? 0 : 1),
+    );
   const valid =
     draft.title.trim() &&
     (!(draft.kind === 'story_fact' || draft.kind === 'foreshadowing') || draft.notes.trim()) &&
@@ -277,6 +303,9 @@ export function StoryWorkspace({
           : notice || (readOnly ? '已归档作品 · 只读' : '分支草稿 · 不属于正史')}
       </p>
       {error && <p role="alert">{error}</p>}
+      {chaptersOnly && (
+        <ManuscriptImport scope={scope} readOnly={readOnly} onImported={() => void run(() => load(null))} />
+      )}
       <nav className="work-row" aria-label="档案类型" hidden={chaptersOnly || allowedKinds?.length === 1}>
         {(Object.entries(kinds) as [StoryKind, string][]).filter(([kind]) => !allowedKinds || allowedKinds.includes(kind)).map(([kind, name]) => (
           <button
@@ -292,207 +321,383 @@ export function StoryWorkspace({
           </button>
         ))}
       </nav>
-      <div className="story-columns">
-        <div>
-          <div className="work-row">
-            <h3>{kinds[category]}</h3>
-            {!readOnly && (
-              <button type="button" disabled={busy} onClick={() => select()}>
-                新建档案
+      <div className={chaptersOnly ? 'writing-workbench' : 'story-columns'}>
+        <div className={chaptersOnly ? 'workbench-left' : undefined}>
+          {chaptersOnly && (
+            <div className="workbench-tabs" role="tablist" aria-label="章节与大纲导航">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'chapters'}
+                className={railTab === 'chapters' ? 'workbench-tab active' : 'workbench-tab'}
+                onClick={() => setRailTab('chapters')}
+              >
+                章节列表
               </button>
-            )}
-          </div>
-          {visible.length === 0 && !busy && (
-            <p>{error ? '未能载入档案。' : '暂无此类型档案。'}</p>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'arcs'}
+                className={railTab === 'arcs' ? 'workbench-tab active' : 'workbench-tab'}
+                onClick={() => setRailTab('arcs')}
+              >
+                故事线/大纲
+              </button>
+            </div>
           )}
-          <ul className="story-records">
-            {visible.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  aria-pressed={current?.id === item.id}
-                  disabled={busy}
-                  onClick={() => {
-                    if (current?.id !== item.id) select(item);
-                  }}
-                >
-                  <span>
-                    {item.order === null ? '' : `${item.order} · `}
-                    {item.title}
+          {chaptersOnly && railTab === 'arcs' ? (
+            <div className="story-history">
+              <div className="work-row">
+                <h3>故事线与大纲</h3>
+                {arcFilter && (
+                  <button type="button" onClick={() => setArcFilter('')}>
+                    显示全部章节
+                  </button>
+                )}
+              </div>
+              {!arcsLoaded ? (
+                <p role="status">正在读取故事线…</p>
+              ) : arcs.length === 0 ? (
+                <p>暂无故事线。可在「剧情工作室」创建故事线并关联到章节。</p>
+              ) : (
+                <ul className="story-records">
+                  {arcs.map((arc) => (
+                    <li key={arc.id}>
+                      <button
+                        type="button"
+                        aria-pressed={arcFilter === arc.id}
+                        onClick={() => {
+                          setArcFilter((prev) => (prev === arc.id ? '' : arc.id));
+                          setRailTab('chapters');
+                        }}
+                      >
+                        <span>{arc.title}</span>
+                        <small>版本 {arc.version}</small>
+                      </button>
+                      {arc.notes && <p className="workbench-arc-note">{arc.notes}</p>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="work-row">
+                <h3>{kinds[category]}</h3>
+                {!readOnly && (
+                  <button type="button" disabled={busy} onClick={() => select()}>
+                    {chaptersOnly ? '新建章节' : '新建档案'}
+                  </button>
+                )}
+              </div>
+              {chaptersOnly && arcFilter && (
+                <div className="work-row">
+                  <span className="workbench-pill">
+                    已按故事线筛选：{arcs.find((item) => item.id === arcFilter)?.title ?? arcFilter.slice(0, 8)}
                   </span>
-                  <small>版本 {item.version}</small>
+                  <button type="button" onClick={() => setArcFilter('')}>清除筛选</button>
+                </div>
+              )}
+              {visible.length === 0 && !busy && (
+                <p>{error ? '未能载入档案。' : arcFilter ? '该故事线下暂无关联章节。' : '暂无此类型档案。'}</p>
+              )}
+              <ul className="story-records">
+                {visible.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      aria-pressed={current?.id === item.id}
+                      disabled={busy}
+                      onClick={() => {
+                        if (current?.id !== item.id) select(item);
+                      }}
+                    >
+                      <span>
+                        {item.order === null ? '' : `${item.order} · `}
+                        {item.title}
+                      </span>
+                      <small>版本 {item.version}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {cursor && (
+                <button type="button" disabled={busy} onClick={() => void run(() => load(cursor))}>
+                  载入更多档案
                 </button>
-              </li>
-            ))}
-          </ul>
-          {cursor && (
-            <button type="button" disabled={busy} onClick={() => void run(() => load(cursor))}>
-              载入更多档案
-            </button>
+              )}
+            </>
           )}
         </div>
         {(!readOnly || current) && (
-          <div>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (readOnly || !valid) return;
-                void run(async () => {
-                  const request = {
-                    ...scope,
-                    id: current?.id ?? null,
-                    expected: current?.version ?? 0,
-                    draft,
-                  };
-                  const fingerprint = JSON.stringify(request);
-                  if (pending.current?.fingerprint !== fingerprint)
-                    pending.current = { fingerprint, commandId: crypto.randomUUID() };
-                  const item = await workspace('story.save', {
-                    ...request,
-                    commandId: pending.current.commandId,
-                  });
-                  pending.current = null;
-                  open(item);
-                  setRecords([]);
-                  setCursor(null);
-                  try { await load(null); }
-                  finally { setNotice(`已保存版本 ${item.version}`); }
-                });
-              }}
-            >
-              <h3>
-                {current
-                  ? `${kinds[current.kind]}档案 · 版本 ${current.version}`
-                  : `新建${kinds[category]}档案`}
-              </h3>
-              <fieldset disabled={busy || readOnly}>
-                <label>
-                  档案名称
-                  <input
-                    name="story-title"
-                    required
-                    maxLength={120}
-                    value={draft.title}
-                    onChange={(event) => setDraft({ ...draft, title: event.target.value })}
-                  />
-                </label>
-                {ordered(draft.kind) && (
-                  <label>
-                    叙事顺序
-                    <input
-                      name="story-order"
-                      type="number"
-                      min={0}
-                      max={1000000}
-                      step={1}
-                      required
-                      value={draft.order ?? ''}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          order: event.target.value === '' ? null : event.target.valueAsNumber,
-                        })
-                      }
-                    />
-                  </label>
-                )}
-                <label>
-                  档案笔记
-                  <textarea
-                    name="story-notes"
-                    rows={6}
-                    maxLength={8192}
-                    value={draft.notes}
-                    onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
-                  />
-                </label>
-              </fieldset>
-              {links.map(([key, rule]) => {
-                const chosen = draft.references[key] ?? [];
-                const update = (ids: string[]) =>
-                  setDraft((value) => {
-                    const references = { ...value.references };
-                    if (ids.length) references[key] = ids;
-                    else delete references[key];
-                    return { ...value, references };
-                  });
-                return (
-                  <StoryLinkPicker key={`${projectId}:${branchId}:${current?.id ?? draft.kind}:${key}`}
-                    scope={scope} rule={rule} ids={chosen} disabled={busy}
-                    onChange={readOnly ? undefined : update} />
-                );
-              })}
-              <StoryMedia key={current?.id ?? 'new'} scope={scope} links={draft.references.media ?? []}
-                disabled={busy} onChange={readOnly ? undefined : (ids) => setDraft((value) => {
-                  const references = { ...value.references };
-                  if (ids.length) references.media = ids;
-                  else delete references.media;
-                  return { ...value, references };
-                })} />
-              {!readOnly && <button disabled={busy || !valid || !changed}>保存档案</button>}
-            </form>
-            {current?.kind === 'chapter' && (
-              <ChapterWriter
-                key={`${current.id}:${current.version}`}
-                target={{ ...scope, id: current.id, version: current.version }}
-                title={current.title}
-                readOnly={readOnly}
-                workflowId={workflowId}
-              />
-            )}
-            {current && current.kind !== 'chapter' && (
-              <EntityCanon key={current.id} source={{ ...scope, id: current.id, version: current.version, revision: null }} readOnly={readOnly} />
-            )}
-            {current && <StoryRelations key={`${current.id}:${current.version}`} scope={scope} record={current} canLeave={canLeave} />}
-            {current && current.version > 1 && (
-              <section className="story-history" aria-label="档案旧版本">
-                <div className="work-row">
-                  <label>
-                    历史版本{' '}
-                    <input
-                      type="number"
-                      min={1}
-                      max={current.version - 1}
-                      step={1}
-                      value={revision}
-                      onChange={(event) => setRevision(Number(event.target.value))}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={
-                      busy ||
-                      !Number.isInteger(revision) ||
-                      revision < 1 ||
-                      revision >= current.version
-                    }
-                    onClick={() =>
-                      void run(async () =>
-                        setPrevious(
-                          await workspace('story.read', {
-                            ...scope,
-                            id: current.id,
-                            version: revision,
-                          }),
-                        ),
-                      )
-                    }
+          chaptersOnly && current?.kind === 'chapter' ? (
+            <ChapterWriter
+              key={`${current.id}:${current.version}`}
+              target={{ ...scope, id: current.id, version: current.version }}
+              title={current.title}
+              readOnly={readOnly}
+              workflowId={workflowId}
+              metaSlot={
+                <details className="story-history" open={changed || undefined}>
+                  <summary>章节档案与关联设置 · 版本 {current.version}{changed ? '（有未保存修改）' : ''}</summary>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (readOnly || !valid) return;
+                      void run(async () => {
+                        const request = {
+                          ...scope,
+                          id: current.id,
+                          expected: current.version,
+                          draft,
+                        };
+                        const fingerprint = JSON.stringify(request);
+                        if (pending.current?.fingerprint !== fingerprint)
+                          pending.current = { fingerprint, commandId: crypto.randomUUID() };
+                        const item = await workspace('story.save', {
+                          ...request,
+                          commandId: pending.current.commandId,
+                        });
+                        pending.current = null;
+                        open(item);
+                        setRecords([]);
+                        setCursor(null);
+                        try { await load(null); }
+                        finally { setNotice(`已保存版本 ${item.version}`); }
+                      });
+                    }}
                   >
-                    查看旧版本
-                  </button>
-                </div>
-                {previous && (
-                  <div>
-                    <p>
-                      版本 {previous.version} · {previous.title}
-                    </p>
-                    <p className="story-notes">{previous.notes || '无笔记'}</p>
-                    {!!previous.references.media?.length && <StoryMedia key={previous.version} scope={scope} links={previous.references.media} />}
+                    <fieldset disabled={busy || readOnly}>
+                      <label>
+                        档案名称
+                        <input
+                          name="story-title"
+                          required
+                          maxLength={120}
+                          value={draft.title}
+                          onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+                        />
+                      </label>
+                      <label>
+                        叙事顺序
+                        <input
+                          name="story-order"
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          step={1}
+                          required
+                          value={draft.order ?? ''}
+                          onChange={(event) =>
+                            setDraft({
+                              ...draft,
+                              order: event.target.value === '' ? null : event.target.valueAsNumber,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        章节大纲与笔记
+                        <textarea
+                          name="story-notes"
+                          rows={4}
+                          maxLength={8192}
+                          value={draft.notes}
+                          onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                        />
+                      </label>
+                    </fieldset>
+                    {links.map(([key, rule]) => {
+                      const chosen = draft.references[key] ?? [];
+                      const update = (ids: string[]) =>
+                        setDraft((value) => {
+                          const references = { ...value.references };
+                          if (ids.length) references[key] = ids;
+                          else delete references[key];
+                          return { ...value, references };
+                        });
+                      return (
+                        <StoryLinkPicker key={`${projectId}:${branchId}:${current.id}:${key}`}
+                          scope={scope} rule={rule} ids={chosen} disabled={busy}
+                          onChange={readOnly ? undefined : update} />
+                      );
+                    })}
+                    <StoryMedia key={current.id} scope={scope} links={draft.references.media ?? []}
+                      disabled={busy} onChange={readOnly ? undefined : (ids) => setDraft((value) => {
+                        const references = { ...value.references };
+                        if (ids.length) references.media = ids;
+                        else delete references.media;
+                        return { ...value, references };
+                      })} />
+                    {!readOnly && <button disabled={busy || !valid || !changed}>保存章节档案</button>}
+                  </form>
+                  <StoryRelations key={`${current.id}:${current.version}`} scope={scope} record={current} canLeave={canLeave} />
+                </details>
+              }
+            />
+          ) : (
+            <div>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (readOnly || !valid) return;
+                  void run(async () => {
+                    const request = {
+                      ...scope,
+                      id: current?.id ?? null,
+                      expected: current?.version ?? 0,
+                      draft,
+                    };
+                    const fingerprint = JSON.stringify(request);
+                    if (pending.current?.fingerprint !== fingerprint)
+                      pending.current = { fingerprint, commandId: crypto.randomUUID() };
+                    const item = await workspace('story.save', {
+                      ...request,
+                      commandId: pending.current.commandId,
+                    });
+                    pending.current = null;
+                    open(item);
+                    setRecords([]);
+                    setCursor(null);
+                    try { await load(null); }
+                    finally { setNotice(`已保存版本 ${item.version}`); }
+                  });
+                }}
+              >
+                <h3>
+                  {current
+                    ? `${kinds[current.kind]}档案 · 版本 ${current.version}`
+                    : `新建${kinds[category]}档案`}
+                </h3>
+                <fieldset disabled={busy || readOnly}>
+                  <label>
+                    档案名称
+                    <input
+                      name="story-title"
+                      required
+                      maxLength={120}
+                      value={draft.title}
+                      onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+                    />
+                  </label>
+                  {ordered(draft.kind) && (
+                    <label>
+                      叙事顺序
+                      <input
+                        name="story-order"
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        step={1}
+                        required
+                        value={draft.order ?? ''}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            order: event.target.value === '' ? null : event.target.valueAsNumber,
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                  <label>
+                    档案笔记
+                    <textarea
+                      name="story-notes"
+                      rows={6}
+                      maxLength={8192}
+                      value={draft.notes}
+                      onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                    />
+                  </label>
+                </fieldset>
+                {links.map(([key, rule]) => {
+                  const chosen = draft.references[key] ?? [];
+                  const update = (ids: string[]) =>
+                    setDraft((value) => {
+                      const references = { ...value.references };
+                      if (ids.length) references[key] = ids;
+                      else delete references[key];
+                      return { ...value, references };
+                    });
+                  return (
+                    <StoryLinkPicker key={`${projectId}:${branchId}:${current?.id ?? draft.kind}:${key}`}
+                      scope={scope} rule={rule} ids={chosen} disabled={busy}
+                      onChange={readOnly ? undefined : update} />
+                  );
+                })}
+                <StoryMedia key={current?.id ?? 'new'} scope={scope} links={draft.references.media ?? []}
+                  disabled={busy} onChange={readOnly ? undefined : (ids) => setDraft((value) => {
+                    const references = { ...value.references };
+                    if (ids.length) references.media = ids;
+                    else delete references.media;
+                    return { ...value, references };
+                  })} />
+                {!readOnly && <button disabled={busy || !valid || !changed}>保存档案</button>}
+              </form>
+              {current?.kind === 'chapter' && (
+                <ChapterWriter
+                  key={`${current.id}:${current.version}`}
+                  target={{ ...scope, id: current.id, version: current.version }}
+                  title={current.title}
+                  readOnly={readOnly}
+                  workflowId={workflowId}
+                />
+              )}
+              {current && current.kind !== 'chapter' && (
+                <EntityCanon key={current.id} source={{ ...scope, id: current.id, version: current.version, revision: null }} readOnly={readOnly} />
+              )}
+              {current && <StoryRelations key={`${current.id}:${current.version}`} scope={scope} record={current} canLeave={canLeave} />}
+              {current && current.version > 1 && (
+                <section className="story-history" aria-label="档案旧版本">
+                  <div className="work-row">
+                    <label>
+                      历史版本{' '}
+                      <input
+                        type="number"
+                        min={1}
+                        max={current.version - 1}
+                        step={1}
+                        value={revision}
+                        onChange={(event) => setRevision(Number(event.target.value))}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={
+                        busy ||
+                        !Number.isInteger(revision) ||
+                        revision < 1 ||
+                        revision >= current.version
+                      }
+                      onClick={() =>
+                        void run(async () =>
+                          setPrevious(
+                            await workspace('story.read', {
+                              ...scope,
+                              id: current.id,
+                              version: revision,
+                            }),
+                          ),
+                        )
+                      }
+                    >
+                      查看旧版本
+                    </button>
                   </div>
-                )}
-              </section>
-            )}
-          </div>
+                  {previous && (
+                    <div>
+                      <p>
+                        版本 {previous.version} · {previous.title}
+                      </p>
+                      <p className="story-notes">{previous.notes || '无笔记'}</p>
+                      {!!previous.references.media?.length && <StoryMedia key={previous.version} scope={scope} links={previous.references.media} />}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+          )
         )}
       </div>
     </section>
@@ -502,7 +707,8 @@ export function StoryWorkspace({
 function StoryLinkPicker({ scope, rule, ids, disabled, onChange }: {
   scope: Scope; rule: LinkRule; ids: string[]; disabled: boolean; onChange?: (ids: string[]) => void;
 }) {
-  const [page, setPage] = useState<{ items: StoryDraftRevision[]; next: string | null }>();
+  const [page, setPage] = useState<{ items: Pick<StoryDraftRevision, 'id' | 'title' | 'order'>[]; next: string | null }>();
+  const [search, setSearch] = useState('');
   const [titles, setTitles] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -524,11 +730,17 @@ function StoryLinkPicker({ scope, rule, ids, disabled, onChange }: {
     return () => { active = false; };
   }, [missing, projectId, branchId]);
 
-  async function load(after: string | null) {
+  async function load(after: string | null, keyword = search) {
     setBusy(true);
     setError('');
     try {
-      setPage(await workspace('story.listKind', { ...scope, kind: rule.kind, after }));
+      const trimmed = keyword.trim();
+      if (trimmed) {
+        const found = await workspace('story.search', { ...scope, query: trimmed, after, kind: rule.kind });
+        setPage({ items: found.items.map((item) => ({ id: item.id, title: item.title, order: null })), next: found.next });
+      } else {
+        setPage(await workspace('story.listKind', { ...scope, kind: rule.kind, after }));
+      }
     } catch (cause) { setError(explain(cause)); }
     finally { setBusy(false); }
   }
@@ -539,15 +751,30 @@ function StoryLinkPicker({ scope, rule, ids, disabled, onChange }: {
     {!!ids.length && <ul className="story-links">{ids.map((id) => {
       const label = titles[id] ?? `档案 ${id.slice(0, 8)}`;
       return <li className="work-row" key={id}>
-        <span title={id}>{label}</span>
+        <span className="workbench-pill" title={id}>{label}</span>
         {onChange && <button type="button" aria-label={`移除关联：${label}`}
           onClick={() => onChange(ids.filter((value) => value !== id))}>移除</button>}
       </li>;
     })}</ul>}
     {missing && unavailable && <p role="status">部分关联档案的名称无法读取。</p>}
     {onChange && ids.length < rule.max && <div className="work-row">
+      <input
+        type="search"
+        aria-label={`按名称检索${rule.name}`}
+        placeholder={`按名称检索${rule.name}…`}
+        maxLength={120}
+        value={search}
+        disabled={busy}
+        onChange={(event) => setSearch(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void load(null, event.currentTarget.value);
+          }
+        }}
+      />
       <button type="button" disabled={busy} onClick={() => void load(null)}>
-        {busy ? '正在读取档案…' : page ? '返回第一页' : `选择${rule.name}`}
+        {busy ? '正在读取档案…' : search.trim() ? '检索' : page ? '刷新候选' : `浏览${rule.name}`}
       </button>
       {options && <select aria-label={`添加${rule.name}`} disabled={busy || !options.length} value=""
         onChange={(event) => {
@@ -556,9 +783,9 @@ function StoryLinkPicker({ scope, rule, ids, disabled, onChange }: {
           setTitles((old) => ({ ...old, [item.id]: item.title }));
           onChange([...ids, item.id]);
         }}>
-        <option value="">{options.length ? `添加${rule.name}` : '本页没有其他可选档案'}</option>
+        <option value="">{options.length ? `选择添加${rule.name}（${options.length} 项）` : '没有匹配的可选档案'}</option>
         {options.map((item) => <option key={item.id} value={item.id}>
-          {item.order === null ? '' : `${item.order} · `}{item.title} · {item.id.slice(0, 8)}
+          {item.order === null ? '' : `${item.order} · `}{item.title}
         </option>)}
       </select>}
       {page?.next && <button type="button" disabled={busy} onClick={() => void load(page.next)}>

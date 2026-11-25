@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
-import { exportAnalysisLibrary, exportAppliedCanon, exportChapterAnalysis, exportChapterRevision, exportManuscript, exportResearch, exportStoryBible } from '../src/workspace-export.ts';
+import { exportAnalysisLibrary, exportAppliedCanon, exportBookCollection, exportChapterAnalysis, exportChapterRevision, exportManuscript, exportResearch, exportStoryBible } from '../src/workspace-export.ts';
 
 const scope = { projectId: 'project', branchId: 'branch' };
 const appliedMedia = '20423da1-217d-4be2-930c-181d42d4eeb0';
@@ -172,4 +172,42 @@ test('outcome ZIPs pin approved content and media, and do not download on a fail
   assert.match(analysisText, /风格评审[\s\S]*Style finding[\s\S]*研究证据复核[\s\S]*未做证据比对/);
   assert.equal(exportChapterAnalysis(scope, { ...analysisRun, attempts: analysisRun.attempts.slice(0, 2) }), false);
   assert.equal(downloads.length, 7);
+
+  // Full-book collection export: UTF-8 exact match, TOC, Applied Canon, Verified Research only.
+  chapters = true;
+  const beforeBookDownloads = downloads.length;
+  const count = await exportBookCollection(
+    scope,
+    '时锁城',
+    { source: 'draft', includeToc: true, includeAppliedCanon: true, includeVerifiedResearch: true },
+    false,
+  );
+  assert.ok(count >= 3);
+  assert.equal(downloads.length, beforeBookDownloads + 1);
+  const bookMd = await downloads.at(-1).text();
+  assert.match(bookMd, /# 时锁城 · 整部作品合集/);
+  assert.match(bookMd, /## 目录/);
+  assert.match(bookMd, /Saved draft prose/);
+  assert.match(bookMd, /附录一：已提交正史设定集/);
+  assert.match(bookMd, /Applied branch rules/);
+  assert.match(bookMd, /附录二：已核验研究资料/);
+  assert.match(bookMd, /Archive source/);
+
+  // Negative test: unauthorized / cross-project read rejects and triggers zero downloads.
+  const downloadsBeforeFail = downloads.length;
+  const originalInvoke = globalThis.window.__TAURI__.core.invoke;
+  globalThis.window.__TAURI__.core.invoke = async () => {
+    throw 'FORBIDDEN';
+  };
+  await assert.rejects(
+    exportBookCollection(
+      { projectId: 'foreign-project', branchId: 'foreign-branch' },
+      'Foreign',
+      { source: 'draft', includeToc: true, includeAppliedCanon: true, includeVerifiedResearch: true },
+      false,
+    ),
+    (err) => err === 'FORBIDDEN',
+  );
+  assert.equal(downloads.length, downloadsBeforeFail);
+  globalThis.window.__TAURI__.core.invoke = originalInvoke;
 });

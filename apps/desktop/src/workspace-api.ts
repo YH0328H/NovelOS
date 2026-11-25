@@ -38,6 +38,8 @@ const errors: Record<string, string> = {
   MODEL_AUTH: '模型服务拒绝了凭据。请检查 API Key 和模型权限。',
   MODEL_RATE_LIMIT: '模型服务限制了请求。请检查额度或稍后重试。',
   MODEL_OUTPUT_TRUNCATED: '模型输出达到长度上限被截断（若使用推理模型，思考过程可能占满输出额度）。',
+  MODEL_INVALID_RESPONSE: '模型未返回符合约定结构的有效 JSON 结果。若使用兼容中转服务，可在「模型设置 → 兼容设置」中切换输出上限字段或关闭 JSON 模式后重试。',
+  MODEL_EVIDENCE_MISMATCH: '模型引用的原文片段或资料编号与当前章节快照不匹配，已拒绝采纳该结果。请重试或换用遵循指令更稳定的模型。',
   MODEL_REMOTE_DISABLED: '当前远程连接只允许测试。请在模型设置中授权远程处理作品内容。',
   MODEL_LOCAL_UNREACHABLE: '无法连接本机 Ollama。',
   MODEL_LOCAL_NOT_INSTALLED: '所选模型不在 Ollama 的本地已安装列表中。',

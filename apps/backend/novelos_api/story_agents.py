@@ -91,21 +91,24 @@ def evaluate_specialist(gateway: ModelGateway, role: str, record: dict, brief: s
             raise
         reason = str(exc)
         if reason not in ("MODEL_SHARED_BUDGET", "MODEL_RATE_LIMIT", "MODEL_AUTH",
+                          "MODEL_OUTPUT_TRUNCATED", "MODEL_INVALID_RESPONSE", "MODEL_EVIDENCE_MISMATCH",
                           "WORKFLOW_CAPABILITY_RESTRICTED", "AGENT_DEFINITION_CHANGED", "MODEL_AUTHORIZATION_CHANGED"):
             reason = "MODEL_UNAVAILABLE"
         return {**result, "evaluation": {"status": "unavailable", "reason": reason}}
     try:
         items = _Review.model_validate_json(raw).items
-        if {item.dimension for item in items} != dimensions.keys() or any(
-            not item.rationale.strip() or "\0" in item.rationale or (
-                item.quote != "" if item.judgment == "insufficient" else
-                not item.quote.strip() or (item.quote not in body and item.quote not in candidate["summary"])
-            ) for item in items
-        ):
-            raise ValueError("Invalid review evidence")
-    except (ValidationError, ValueError):
+    except ValidationError:
         if strict:
-            raise ModelError("Invalid specialist review evidence") from None
+            raise ModelError("MODEL_INVALID_RESPONSE") from None
+        return {**result, "evaluation": {"status": "invalid", "trace": asdict(trace)}}
+    if {item.dimension for item in items} != dimensions.keys() or any(
+        not item.rationale.strip() or "\0" in item.rationale or (
+            item.quote != "" if item.judgment == "insufficient" else
+            not item.quote.strip() or (item.quote not in body and item.quote not in candidate["summary"])
+        ) for item in items
+    ):
+        if strict:
+            raise ModelError("MODEL_EVIDENCE_MISMATCH") from None
         return {**result, "evaluation": {"status": "invalid", "trace": asdict(trace)}}
     by_dimension = {item.dimension: item for item in items}
     return {**result, "evaluation": {"status": "reviewed", "trace": asdict(trace),
@@ -183,26 +186,27 @@ def suggest(gateway: ModelGateway, role: str, record: dict, brief: str,
     try:
         result = schema.model_validate_json(raw)
     except ValidationError as exc:
-        raise ModelError("Invalid specialist response") from exc
+        raise ModelError("MODEL_INVALID_RESPONSE") from exc
     body = result.analysis if isinstance(result, _Impact) else result.proposal
+    if any(
+        not value.strip() or len(value) > 6000 or "\0" in value
+        for value in (result.summary, body, result.source_quote, *result.caveats)
+    ):
+        raise ModelError("MODEL_INVALID_RESPONSE")
     if (
         result.source_quote not in record["notes"]
         and result.source_quote not in record["title"]
-        or any(
-            not value.strip() or len(value) > 6000 or "\0" in value
-            for value in (result.summary, body, result.source_quote, *result.caveats)
-        )
     ):
-        raise ModelError("Invalid specialist evidence")
+        raise ModelError("MODEL_EVIDENCE_MISMATCH")
     citations = []
     seen = set()
     for citation in result.research_citations:
         if citation.index >= len(research):
-            raise ModelError("Invalid specialist research reference")
+            raise ModelError("MODEL_EVIDENCE_MISMATCH")
         item = research[citation.index]
         if (not citation.quote.strip() or "\0" in citation.quote or citation.quote not in item.excerpt
                 or citation.index in seen):
-            raise ModelError("Invalid specialist research evidence")
+            raise ModelError("MODEL_EVIDENCE_MISMATCH")
         seen.add(citation.index)
         citations.append({**item.provenance(), "quote": citation.quote})
     return {

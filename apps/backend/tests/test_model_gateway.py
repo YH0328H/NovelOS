@@ -281,7 +281,7 @@ def test_blueprint_suggestions_are_read_only_and_grounded() -> None:
     assert suggestions[0].intent_ids == tuple(item.id for item in reviewed.intents)
     assert reviewed.directions == () and reviewed.version == 2
     provider.payload = {"directions": [direction, {**direction, "intent_indices": [-1]}]}
-    with pytest.raises(ModelError, match="ungrounded model direction"):
+    with pytest.raises(ModelError, match="MODEL_EVIDENCE_MISMATCH"):
         service.propose(reviewed, draft.author_id, 2)
     provider.payload = {
         "intents": [
@@ -293,5 +293,123 @@ def test_blueprint_suggestions_are_read_only_and_grounded() -> None:
             }
         ]
     }
-    with pytest.raises(ModelError, match="ungrounded model intent"):
+    with pytest.raises(ModelError, match="MODEL_EVIDENCE_MISMATCH"):
         service.analyze(draft, draft.author_id, 1)
+
+
+def test_strip_json_fence_and_strict_error_codes() -> None:
+    from novelos_api.chapter_continuity import check_chapter
+    from novelos_api.chapter_writer import draft_chapter
+    from novelos_api.model_gateway import strip_json_fence
+    from novelos_api.story_agents import suggest
+
+    assert strip_json_fence('```json\n{"ok":true}\n```') == '{"ok":true}'
+    assert strip_json_fence('  ```JSON\r\n{"ok":true}\r\n```  ') == '{"ok":true}'
+    assert strip_json_fence('```\n{"ok":true}\n```') == '{"ok":true}'
+    mixed = 'Here is the JSON:\n```json\n{"ok":true}\n```'
+    assert strip_json_fence(mixed) == mixed
+    wrong_lang = '```python\n{"ok":true}\n```'
+    assert strip_json_fence(wrong_lang) == wrong_lang
+
+    class RawProvider:
+        name = "raw-fixture"
+        model = "fixture"
+
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def generate(self, request: GenerationRequest) -> ProviderOutput:
+            return ProviderOutput(self.text, 10, 5)
+
+    gateway = ModelGateway(RawProvider('```json\n\n```'))
+    with pytest.raises(ModelError, match="MODEL_INVALID_RESPONSE"):
+        gateway.generate(GenerationRequest("Return JSON", "Input", {"type": "object"}))
+
+    context = {
+        "components": [
+            {
+                "authority": "applied_canon",
+                "kind": "world_entity",
+                "source_id": str(uuid4()),
+                "source_version": 1,
+                "content": "时锁城禁止私自改动钟塔。",
+            }
+        ],
+        "manifest": {"bytes_used": 64, "omitted": []},
+    }
+
+    # Fenced valid JSON succeeds for writer and continuity without relaxing strict validation.
+    writer_ok = draft_chapter(
+        ModelGateway(RawProvider('```json\n{"text":"钟塔在雾中静止。"}\n```')),
+        context,  # type: ignore[arg-type]
+        "写一段开场",
+    )
+    assert writer_ok["text"] == "钟塔在雾中静止。"
+
+    # Prose wrapped around a JSON fence is still rejected as MODEL_INVALID_RESPONSE.
+    with pytest.raises(ModelError, match="MODEL_INVALID_RESPONSE"):
+        draft_chapter(
+            ModelGateway(RawProvider('好的：\n```json\n{"text":"钟塔在雾中静止。"}\n```')),
+            context,  # type: ignore[arg-type]
+            "写一段开场",
+        )
+
+    # Continuity: fenced valid JSON with exact quote passes; fabricated quote fails with MODEL_EVIDENCE_MISMATCH.
+    manuscript = "他偷偷拨动了钟塔齿轮。"
+    continuity_ok = check_chapter(
+        ModelGateway(
+            RawProvider(
+                '```json\n{"findings":[{"detail":"违背禁令","manuscript_quote":"偷偷拨动了钟塔齿轮",'
+                '"source":0,"source_quote":"禁止私自改动钟塔","category":"canon_conflict"}]}\n```'
+            )
+        ),
+        manuscript,
+        1,
+        context,  # type: ignore[arg-type]
+    )
+    assert len(continuity_ok["findings"]) == 1  # type: ignore[arg-type]
+
+    with pytest.raises(ModelError, match="MODEL_EVIDENCE_MISMATCH"):
+        check_chapter(
+            ModelGateway(
+                RawProvider(
+                    '```json\n{"findings":[{"detail":"伪造引文","manuscript_quote":"不存在的句子",'
+                    '"source":0,"source_quote":"禁止私自改动钟塔","category":"canon_conflict"}]}\n```'
+                )
+            ),
+            manuscript,
+            1,
+            context,  # type: ignore[arg-type]
+        )
+
+    with pytest.raises(ModelError, match="MODEL_INVALID_RESPONSE"):
+        check_chapter(
+            ModelGateway(RawProvider('{"findings":"not-a-list"}')),
+            manuscript,
+            1,
+            context,  # type: ignore[arg-type]
+        )
+
+    # Specialist: invalid JSON -> MODEL_INVALID_RESPONSE; ungrounded quote -> MODEL_EVIDENCE_MISMATCH.
+    record = {
+        "id": str(uuid4()),
+        "version": 1,
+        "kind": "world_entity",
+        "title": "时锁城",
+        "notes": "钟塔每日午夜校准一次。",
+        "references": {},
+    }
+    with pytest.raises(ModelError, match="MODEL_INVALID_RESPONSE"):
+        suggest(ModelGateway(RawProvider('{"summary": 123}')), "world", record, "补充机制")
+    with pytest.raises(ModelError, match="MODEL_EVIDENCE_MISMATCH"):
+        suggest(
+            ModelGateway(
+                RawProvider(
+                    '```json\n{"summary":"概要","proposal":"提案","source_quote":"完全编造的引文",'
+                    '"caveats":[],"research_citations":[]}\n```'
+                )
+            ),
+            "world",
+            record,
+            "补充机制",
+        )

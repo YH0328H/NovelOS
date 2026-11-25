@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react';
 import type { WorkflowBudget } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
 
-export function WorkflowBudgets({ projectId, readOnly }: { projectId: string; readOnly: boolean }) {
+export function WorkflowBudgets({ projectId, readOnly }: { projectId?: string; readOnly: boolean }) {
   return <section aria-labelledby="workflow-budget-title">
     <h2 id="workflow-budget-title">模型预算</h2>
     <BudgetLimit title="全部作品" readOnly={readOnly} />
-    <BudgetLimit title="当前作品 · 所有分支" readOnly={readOnly} projectId={projectId} />
+    {projectId ? (
+      <BudgetLimit title="当前作品 · 所有分支" readOnly={readOnly} projectId={projectId} />
+    ) : (
+      <p className="workbench-editor-footer">打开作品后，可在此继续为当前作品设置独立的每日 Token 上限。</p>
+    )}
   </section>;
 }
 

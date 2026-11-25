@@ -53,7 +53,7 @@ def review_style(
     try:
         result = StyleReview.model_validate_json(raw)
     except ValidationError as exc:
-        raise ModelError("Invalid style review") from exc
+        raise ModelError("MODEL_INVALID_RESPONSE") from exc
     if any(
         not item.quote.strip()
         or not item.detail.strip()
@@ -61,7 +61,7 @@ def review_style(
         or "\0" in item.detail
         for item in result.observations
     ):
-        raise ModelError("Style observation not supported by the draft")
+        raise ModelError("MODEL_EVIDENCE_MISMATCH")
     return {
         **result.model_dump(),
         "trace": asdict(trace),

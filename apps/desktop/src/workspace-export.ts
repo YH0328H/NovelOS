@@ -315,3 +315,171 @@ export async function exportResearch(scope: Scope, title: string, archive = fals
   await downloadOutcome(scope, `${fileStem(title)}-${scope.branchId.slice(0, 8)}-research`, archive, [], () => parts);
   return items.length;
 }
+
+export type BookCollectionOptions = {
+  source: 'draft' | 'canon';
+  includeToc: boolean;
+  includeAppliedCanon: boolean;
+  includeVerifiedResearch: boolean;
+};
+
+export async function exportBookCollection(
+  scope: Scope,
+  title: string,
+  options: BookCollectionOptions,
+  archive = false,
+) {
+  const allStory = await collect<StoryDraftRevision>((after) =>
+    workspace('story.list', { ...scope, after }),
+  );
+  const chapters: { id: string; title: string; order: number; version: number; content: string; media: string[] }[] = [];
+
+  if (options.source === 'draft') {
+    const draftChapters = allStory
+      .filter((item) => item.kind === 'chapter')
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
+    for (const chapter of draftChapters) {
+      const saved = await workspace('story.manuscriptRead', {
+        ...scope,
+        id: chapter.id,
+        version: chapter.version,
+        revision: null,
+      });
+      if (saved.revision === 0 || !saved.content.trim()) continue;
+      chapters.push({
+        id: chapter.id,
+        title: chapter.title,
+        order: chapter.order ?? 0,
+        version: saved.revision,
+        content: saved.content,
+        media: chapter.references.media ?? [],
+      });
+    }
+  } else {
+    const draftChapters = allStory.filter((item) => item.kind === 'chapter');
+    for (const chapter of draftChapters) {
+      const [entry] = await workspace('canon.entityHistory', { ...scope, id: chapter.id, before: null });
+      if (!entry) continue;
+      const content = await workspace('canon.entityRead', { ...scope, id: chapter.id, version: entry.version });
+      const source = await workspace('story.read', { ...scope, id: chapter.id, version: entry.subject.draft_version });
+      chapters.push({
+        id: chapter.id,
+        title: entry.subject.title,
+        order: source.order ?? 0,
+        version: entry.version,
+        content,
+        media: source.references.media ?? [],
+      });
+    }
+    chapters.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, 'zh-CN') || a.id.localeCompare(b.id));
+  }
+
+  let coreCanon: { version: number; content: string } | null = null;
+  const canonEntities: { label: string; name: string; version: number; content: string; media: string[] }[] = [];
+  if (options.includeAppliedCanon) {
+    coreCanon = await workspace('canon.coreRead', { ...scope, version: null });
+    for (const item of allStory) {
+      if (item.kind === 'chapter') continue;
+      const [entry] = await workspace('canon.entityHistory', { ...scope, id: item.id, before: null });
+      if (!entry) continue;
+      const raw = await workspace('canon.entityRead', { ...scope, id: item.id, version: entry.version });
+      const parsed: Pick<StoryDraftRevision, 'notes' | 'references'> = JSON.parse(raw);
+      canonEntities.push({
+        label: storyLabels[entry.subject.kind],
+        name: entry.subject.title,
+        version: entry.version,
+        content: parsed.notes,
+        media: parsed.references.media ?? [],
+      });
+    }
+    canonEntities.sort((a, b) => a.label.localeCompare(b.label, 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN'));
+  }
+
+  let verifiedResearch: ResearchRevision[] = [];
+  if (options.includeVerifiedResearch) {
+    const allResearch = await collect<ResearchRevision>((after) =>
+      workspace('research.search', { ...scope, query: '', after }),
+    );
+    verifiedResearch = allResearch.filter((item) => item.status === 'Verified');
+  }
+
+  const totalItems =
+    chapters.length + Number(coreCanon !== null) + canonEntities.length + verifiedResearch.length;
+  if (!totalItems) return 0;
+
+  const mediaIds = [
+    ...chapters.flatMap((item) => item.media),
+    ...canonEntities.flatMap((item) => item.media),
+  ];
+
+  await downloadOutcome(
+    scope,
+    `${fileStem(title)}-${scope.branchId.slice(0, 8)}-book-collection`,
+    archive,
+    mediaIds,
+    (paths) => {
+      const parts: string[] = [
+        `# ${heading(title)} · 整部作品合集\n\n`,
+        `> 正文来源：${options.source === 'canon' ? '已提交正史正文' : '已保存章节正文草稿'}（按章节顺序导出，不含创作顾问私有内容）\n\n`,
+      ];
+
+      if (options.includeToc) {
+        parts.push('## 目录\n\n');
+        chapters.forEach((chapter, index) => {
+          parts.push(`${index + 1}. ${heading(chapter.title)}\n`);
+        });
+        if (options.includeAppliedCanon && (coreCanon || canonEntities.length)) {
+          parts.push('- 附录一：已提交正史设定集\n');
+        }
+        if (options.includeVerifiedResearch && verifiedResearch.length) {
+          parts.push('- 附录二：已核验研究资料\n');
+        }
+        parts.push('\n');
+      }
+
+      for (const chapter of chapters) {
+        parts.push(
+          `## ${heading(chapter.title)}\n\n${options.source === 'canon' ? '正史版本' : '正文版本'} ${chapter.version}\n\n`,
+          chapter.content,
+          '\n\n',
+          mediaReferences(chapter.media, paths),
+        );
+      }
+
+      if (options.includeAppliedCanon && (coreCanon || canonEntities.length)) {
+        parts.push('## 附录一：已提交正史设定集\n\n');
+        if (coreCanon) {
+          parts.push(`### 核心正史（正式版本 ${coreCanon.version}）\n\n`, coreCanon.content, '\n\n');
+        }
+        for (const entity of canonEntities) {
+          parts.push(
+            `### ${heading(entity.name)}（${entity.label} · 正式版本 ${entity.version}）\n\n`,
+            entity.content,
+            '\n\n',
+            mediaReferences(entity.media, paths),
+          );
+        }
+      }
+
+      if (options.includeVerifiedResearch && verifiedResearch.length) {
+        parts.push('## 附录二：已核验研究资料\n\n');
+        for (const note of verifiedResearch) {
+          parts.push(`### ${heading(note.title)}（已查证 · 版本 ${note.version}）\n\n`);
+          if (note.source) parts.push(`- 来源：${heading(note.source)}\n`);
+          if (note.confidence !== null) parts.push(`- 可信度：${note.confidence}%\n`);
+          parts.push(
+            '\n',
+            note.excerpt
+              .split(/\r?\n/)
+              .map((line) => `> ${line}`)
+              .join('\n'),
+            '\n\n',
+          );
+        }
+      }
+
+      return parts;
+    },
+  );
+  return totalItems;
+}

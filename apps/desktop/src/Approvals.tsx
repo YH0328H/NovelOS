@@ -6,6 +6,51 @@ import type {
   ProtectedTarget,
 } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
+import { diffLines, summarizeLineDiff } from './approval-diff';
+import { storyKindLabels } from './workspace-navigation';
+
+function LineDiffView({ beforeText, afterText }: { beforeText: string; afterText: string }) {
+  const rows = diffLines(beforeText, afterText);
+  const summary = summarizeLineDiff(rows);
+  return (
+    <div className="line-diff-box">
+      <div className="work-row line-diff-summary">
+        <span className="workbench-pill ok">+{summary.added} 行新增</span>
+        <span className="workbench-pill warn">-{summary.removed} 行删除</span>
+        <span className="workbench-pill">{summary.unchanged} 行未变</span>
+      </div>
+      <div className="line-diff-table" role="region" aria-label="行级变更对比">
+        {rows.length === 0 ? (
+          <p className="line-diff-empty">（空内容）</p>
+        ) : (
+          rows.map((row, index) => (
+            <div className={`line-diff-row diff-${row.kind}`} key={index}>
+              <span className="line-diff-num">{row.beforeLine ?? ''}</span>
+              <span className="line-diff-num">{row.afterLine ?? ''}</span>
+              <span className="line-diff-sign">
+                {row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '}
+              </span>
+              <span className="line-diff-text">{row.text || ' '}</span>
+            </div>
+          ))
+        )}
+      </div>
+      <details>
+        <summary>查看变更前后完整原文</summary>
+        <div className="work-diff">
+          <div>
+            <h4>变更前</h4>
+            <pre>{beforeText || '（无）'}</pre>
+          </div>
+          <div>
+            <h4>变更后</h4>
+            <pre>{afterText || '（无）'}</pre>
+          </div>
+        </div>
+      </details>
+    </div>
+  );
+}
 
 type Scope = { projectId: string; branchId: string };
 const actions: Record<string, readonly (ProposalAction | 'apply')[]> = {
@@ -18,11 +63,11 @@ const actions: Record<string, readonly (ProposalAction | 'apply')[]> = {
 const labels = {
   submit: '提交审批',
   review: '开始审查',
-  approve: '批准',
+  approve: '批准（未写入）',
   reject: '拒绝',
   defer: '暂缓',
   cancel: '撤销',
-  apply: '执行已批准变更',
+  apply: '执行正式提交（Apply）',
 };
 const states: Record<string, string> = {
   Draft: '草稿',
@@ -197,27 +242,34 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
       })}>加载更多提案</button>}
       {detail && (
         <>
-          <p role="status">
-            {states[state] ?? state} · 高风险 · {detail.changes.length} 个目标
-          </p>
+          <div className="work-row" role="status">
+            <span className={`workbench-pill ${state === 'Applied' ? 'ok' : state === 'Approved' ? 'warn' : ''}`}>
+              {states[state] ?? state}
+            </span>
+            <span>高风险受保护变更 · {detail.changes.length} 个目标</span>
+          </div>
+          {state === 'Approved' && (
+            <div className="approval-apply-callout" role="status">
+              <strong>已批准，但尚未生效（Approved ≠ Applied）</strong>
+              <p>
+                按 ADR-001 规则，批准仅表示审查通过，尚未写入正式正史或受保护记忆。请核对下方行级差异后，点击「执行正式提交（Apply）」完成正式写入。
+              </p>
+            </div>
+          )}
           {detail.changes.map((change) => (
-            <section key={change.id}>
+            <section key={change.id} className="story-history">
               <h3>
-                {change.subject ? `正史 · ${change.subject.title}` : change.target === 'canon' ? '分支正史总纲' : '受保护记忆'} · 基准版本 {change.base}
+                {change.subject
+                  ? `正史 · ${storyKindLabels[change.subject.kind]}「${change.subject.title}」`
+                  : change.target === 'canon'
+                    ? '分支正史总纲'
+                    : '受保护记忆'}
+                {' · '}基准版本 {change.base}
               </h3>
               {change.subject && <p>{change.subject.restore_version === null
                 ? `来源：档案版本 ${change.subject.draft_version}${change.subject.manuscript_revision === null ? '' : ` · 正文版本 ${change.subject.manuscript_revision}`}`
                 : `恢复正史版本 ${change.subject.restore_version}`}</p>}
-              <div className="work-diff">
-                <div>
-                  <h3>变更前</h3>
-                  <pre>{change.before_text}</pre>
-                </div>
-                <div>
-                  <h3>变更后</h3>
-                  <pre>{change.after_text}</pre>
-                </div>
-              </div>
+              <LineDiffView beforeText={change.before_text} afterText={change.after_text} />
             </section>
           ))}
           <details>
@@ -239,6 +291,7 @@ export function Approvals({ scope, readOnly = false, proposalId, queueOnly = fal
             {(actions[state] ?? []).map((action) => (
               <button
                 key={action}
+                className={action === 'apply' ? 'btn-apply-primary' : undefined}
                 disabled={busy || readOnly}
                 onClick={() => {
                   if (

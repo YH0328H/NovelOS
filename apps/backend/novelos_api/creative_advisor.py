@@ -28,10 +28,10 @@ def advise(gateway: ModelGateway, question: str) -> dict[str, object]:
     try:
         advice = Advice.model_validate_json(raw)
     except ValidationError as exc:
-        raise ModelError("Invalid creative advice") from exc
+        raise ModelError("MODEL_INVALID_RESPONSE") from exc
     if any(
         not value.strip() or len(value) > 3000 or "\0" in value
         for value in (advice.perspective, *advice.alternatives, *advice.questions)
     ):
-        raise ModelError("Invalid creative advice text")
+        raise ModelError("MODEL_INVALID_RESPONSE")
     return {**advice.model_dump(), "trace": asdict(trace)}

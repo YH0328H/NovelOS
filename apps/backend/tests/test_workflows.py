@@ -1080,7 +1080,7 @@ def test_workflow_checkpoints_author_control_and_resume(tmp_path: Path, monkeypa
         invalid_run = call("workflow.start", **(evidence_args | {"commandId": str(uuid4())}))["data"]["id"]
         wait_for(lambda: inspect_evidence(invalid_run)["state"] == "Failed")
         failed = inspect_evidence(invalid_run)["attempts"]
-        assert failed[-1]["node_id"] == "research" and failed[-1]["error"] == "NODE_FAILED"
+        assert failed[-1]["node_id"] == "research" and failed[-1]["error"] == "MODEL_EVIDENCE_MISMATCH"
         assert failed[-1]["output"] is None and all(node["node_id"] != "review" for node in failed)
         assert call("story.manuscriptRead", **target, revision=None)["data"] == manuscript_before
         wait_for(lambda: sessions.workflows.owner is None)

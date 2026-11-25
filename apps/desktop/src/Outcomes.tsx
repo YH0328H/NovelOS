@@ -7,14 +7,19 @@ import { EvaluationDetails } from './SpecialistEvaluation';
 import { SkillSource } from './SkillSource';
 import { workflowLabel } from './WorkflowRuns';
 import { explain, workspace } from './workspace-api';
-import { exportAnalysisLibrary, exportAppliedCanon, exportChapterAnalysis, exportChapterAnalysisLibrary, exportManuscript, exportResearch, exportSavedAnalysis, exportStoryBible } from './workspace-export';
+import { exportAnalysisLibrary, exportAppliedCanon, exportBookCollection, exportChapterAnalysis, exportChapterAnalysisLibrary, exportManuscript, exportResearch, exportSavedAnalysis, exportStoryBible } from './workspace-export';
+import { ManuscriptImport } from './ManuscriptImport';
 
 type Scope = Parameters<typeof exportAppliedCanon>[0];
 
-export function Outcomes({ scope, title }: { scope: Scope; title: string }) {
+export function Outcomes({ scope, title, readOnly = false }: { scope: Scope; title: string; readOnly?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [bookSource, setBookSource] = useState<'draft' | 'canon'>('draft');
+  const [includeToc, setIncludeToc] = useState(true);
+  const [includeAppliedCanon, setIncludeAppliedCanon] = useState(true);
+  const [includeVerifiedResearch, setIncludeVerifiedResearch] = useState(false);
   const options = [
     ['正史正文', (archive = false) => exportAppliedCanon(scope, title, true, archive)],
     ['正式设定集', (archive = false) => exportAppliedCanon(scope, title, false, archive)],
@@ -37,8 +42,89 @@ export function Outcomes({ scope, title }: { scope: Scope; title: string }) {
     finally { setBusy(false); }
   }
 
-  return <section aria-label="成果与导出" aria-busy={busy}>
+  return <section aria-label="成果与导出" aria-busy={busy} className="story-history">
     <h2>成果与导出</h2>
+    <section className="cie-manifest-summary" aria-label="整部作品合集导出">
+      <strong>整部作品合集导出</strong>
+      <p className="workbench-editor-footer">
+        按章节顺序合并导出整部作品 Markdown 或归档包，仅读取当前分支授权数据，不包含创作顾问私有内容。
+      </p>
+      <div className="work-row">
+        <label>
+          正文来源{' '}
+          <select
+            value={bookSource}
+            disabled={busy}
+            onChange={(event) => setBookSource(event.currentTarget.value as 'draft' | 'canon')}
+          >
+            <option value="draft">已保存章节正文草稿</option>
+            <option value="canon">已提交正史正文</option>
+          </select>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={includeToc}
+            disabled={busy}
+            onChange={(event) => setIncludeToc(event.currentTarget.checked)}
+          />{' '}
+          附带目录
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={includeAppliedCanon}
+            disabled={busy}
+            onChange={(event) => setIncludeAppliedCanon(event.currentTarget.checked)}
+          />{' '}
+          附带已提交正史设定集
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={includeVerifiedResearch}
+            disabled={busy}
+            onChange={(event) => setIncludeVerifiedResearch(event.currentTarget.checked)}
+          />{' '}
+          附带已核验研究附录
+        </label>
+      </div>
+      <div className="work-row">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void download('整部作品合集', () =>
+              exportBookCollection(
+                scope,
+                title,
+                { source: bookSource, includeToc, includeAppliedCanon, includeVerifiedResearch },
+                false,
+              ),
+            )
+          }
+        >
+          导出整书合集（Markdown）
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void download('整部作品合集归档包', () =>
+              exportBookCollection(
+                scope,
+                title,
+                { source: bookSource, includeToc, includeAppliedCanon, includeVerifiedResearch },
+                true,
+              ),
+            )
+          }
+        >
+          下载整书归档包（ZIP）
+        </button>
+      </div>
+    </section>
+    <ManuscriptImport scope={scope} readOnly={readOnly} />
     <ul className="work-list">
       {options.map(([label, generate]) => <li key={label} className="work-row">
         <span>{label}</span>

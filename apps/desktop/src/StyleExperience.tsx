@@ -92,7 +92,12 @@ export function StyleExperience({ scope, stage }: { scope: Scope; stage?: (candi
       const next = event.currentTarget.value as typeof mode;
       setMode(next);
       if (next === 'collaborative' && !chapters) void run(() => list(null));
-    }}><option value="manual">作者主导</option><option value="collaborative">协同演进</option></select></label>
+    }}><option value="manual">作者主导型</option><option value="collaborative">协同演进型</option></select></label>
+    <p className="workbench-editor-footer">
+      {mode === 'manual'
+        ? '作者主导型：由作者直接编写、冻结与回退风格档案，系统不主动总结或改动。'
+        : '协同演进型：由作者主动挑选章节修改前/后版本，系统仅基于可重复统计信号给出候选建议，载入后仍需作者确认保存。'}
+    </p>
     {mode === 'collaborative' && <>
       {error && <p role="alert">{error}</p>}
       {busy && <p role="status">正在读取正文版本…</p>}

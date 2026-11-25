@@ -342,6 +342,13 @@ export function ResearchWorkspace({
   return (
     <section aria-label="研究资料" aria-busy={busy} data-unsaved-work={dirty || !!localDocument || undefined}>
       <h2>研究资料</h2>
+      <div className="work-row">
+        <span className="workbench-pill">
+          已启用知识包：{packs.filter((item) => item.enabled).length} / {packs.length}
+        </span>
+        <a href="#/extensions">管理知识包</a>
+        <a href="#/writing">前往写作工作台挂载知识包 →</a>
+      </div>
       {error && <p role="alert">{error}</p>}
       <ReviewQueue scope={scope} packs={packs} revision={reviewRevision} disabled={busy} onOpen={openReview} />
       <form
@@ -449,7 +456,8 @@ export function ResearchWorkspace({
                 >
                   <span>{item.title}</span>
                   <small>
-                    {item.source} · 版本 {item.version} · {statusLabel[item.status]}
+                    {item.source} · 版本 {item.version} ·{' '}
+                    <span className={`research-status status-${item.status}`}>{statusLabel[item.status]}</span>
                   </small>
                 </button>
               </li>
@@ -714,6 +722,34 @@ function AssessmentEditor({ item, disabled, readOnly, onAssess }: {
     }}>
       <fieldset disabled={disabled}>
         <legend>资料查证</legend>
+        {!readOnly && (
+          <div className="work-row" role="group" aria-label="快捷核验状态">
+            <button
+              type="button"
+              aria-pressed={status === 'Verified'}
+              onClick={() => {
+                setStatus('Verified');
+                if (confidence === '') setConfidence('85');
+              }}
+            >
+              标记已查证
+            </button>
+            <button
+              type="button"
+              aria-pressed={status === 'Contested'}
+              onClick={() => setStatus('Contested')}
+            >
+              标记有争议
+            </button>
+            <button
+              type="button"
+              aria-pressed={status === 'Deprecated'}
+              onClick={() => setStatus('Deprecated')}
+            >
+              标记已废弃
+            </button>
+          </div>
+        )}
         <label>状态 <select value={status} onChange={(event) => setStatus(event.currentTarget.value as ResearchStatus)}>
           {Object.entries(statusLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>

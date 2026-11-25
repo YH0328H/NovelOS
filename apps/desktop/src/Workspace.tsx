@@ -15,12 +15,12 @@ import { ResearchWorkspace } from './ResearchWorkspace';
 import { SpatialHome } from './SpatialHome';
 import { CommandCenter, CommandOverview } from './CommandCenter';
 import { Backups } from './Backups';
-import { ModelSettings } from './ModelSettings';
-import { ContextCacheSettings } from './ContextCacheSettings';
+import { SettingsCenter } from './SettingsCenter';
 import { MemoryCenter, ProtectedVersions } from './MemoryCenter';
 import { CreativeAdvisor } from './CreativeAdvisor';
-import { StyleProfile } from './StyleProfile';
+import { StyleLayerOverview, StyleProfile } from './StyleProfile';
 import { Outcomes } from './Outcomes';
+import { OnboardingGuide } from './OnboardingGuide';
 import { AgentCenter } from './AgentCenter';
 import { ExtensionCenter } from './ExtensionCenter';
 import {
@@ -258,7 +258,11 @@ export function Workspace({
     window.confirm('放弃当前分支尚未保存的编辑？');
 
   return (
-    <section ref={root} className="content creative-workspace" aria-labelledby="workspace-title">
+    <section
+      ref={root}
+      className={`content creative-workspace${writing ? ' creative-workspace-wide' : ''}`}
+      aria-labelledby="workspace-title"
+    >
       <header className="work-row">
         <h1 id="workspace-title">{(active && project?.name) || '作品库'}</h1>
         {active ? (
@@ -316,7 +320,19 @@ export function Workspace({
           }}
         />
       )}
-      {active && page === 'settings' && <><ModelSettings /><ContextCacheSettings /></>}
+      {active && page === 'settings' && (
+        <SettingsCenter
+          projectId={project?.id}
+          projectName={project?.name}
+          archived={archived}
+          onRestore={() => {
+            retries.current.clear();
+            setActive(false);
+            setProjects([]);
+            setNotice('已切换到恢复后的作品库。请重新连接作者会话。');
+          }}
+        />
+      )}
       {active && page === 'command' && <CommandOverview busy={busy} onOpen={(projectId, branchId, approvals) => {
         const item = projects.find((candidate) => candidate.id === projectId);
         if (!item || !allowLeave()) return;
@@ -345,7 +361,9 @@ export function Workspace({
                 })
               }
             />
-            {projects.length === 0 && active && !busy && <p>尚无作品。</p>}
+            {projects.length === 0 && active && !busy && (
+              <OnboardingGuide hasProject={false} projectSelected={false} />
+            )}
             <ul className="work-list">
               {projects.map((item) => (
                 <li key={item.id}>
@@ -675,9 +693,10 @@ export function Workspace({
                 {page === 'advisor' && <CreativeAdvisor scope={scope} />}
                 {page === 'agents' && <AgentCenter key={workflowId ?? 'agents'} {...scope} readOnly={archived} workflowId={workflowId} />}
                 {page === 'extensions' && <ExtensionCenter scope={scope} readOnly={archived} />}
-                {page === 'outcomes' && <Outcomes scope={scope} title={project.name} />}
+                {page === 'outcomes' && <Outcomes scope={scope} title={project.name} readOnly={archived} />}
                 <WorkspacePane active={page === 'style'}>
                   <h2>风格档案</h2>
+                  <StyleLayerOverview />
                   <StyleProfile {...scope} layer="author" readOnly={archived} />
                   <StyleProfile {...scope} layer="project" readOnly={archived} />
                 </WorkspacePane>

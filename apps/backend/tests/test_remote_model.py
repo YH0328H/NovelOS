@@ -210,7 +210,7 @@ def test_remote_settings_and_generation(tmp_path: Path) -> None:
             assert checked["revision"] == 1
             assert checked["findings"][0]["source"]["authority"] == "branch_draft"
             assert json.loads(received[-1][2]["messages"][1]["content"])["manuscript"] == body
-            assert review()["error"] == "MODEL_UNAVAILABLE"
+            assert review()["error"] == "MODEL_EVIDENCE_MISMATCH"
             assert rpc("story.manuscriptRead", **target, revision=None)["data"] == {
                 "revision": 1,
                 "content": body,
@@ -432,6 +432,63 @@ def test_output_truncation_and_reasoning_token_bounds(tmp_path: Path) -> None:
         )["ok"]
         tested = _request(session, {**base, "request": {"op": "model.test", "confirmed": True}})
         assert tested == {"ok": False, "error": "MODEL_OUTPUT_TRUNCATED"}
+    finally:
+        session.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_fenced_connection_check_and_invalid_response_passthrough(tmp_path: Path) -> None:
+    replies = ['```json\n{"connected": true}\n```', 'not valid json']
+
+    class FenceService(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            content = replies.pop(0)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "choices": [
+                            {
+                                "finish_reason": "stop",
+                                "message": {"role": "assistant", "content": content},
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FenceService)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    session = DesktopSessions(Profile(tmp_path.resolve()))
+    try:
+        credential, _ = session.issue("main", None)
+        base = {"op": "workspace", "window": "main", "credential": credential}
+        assert _request(
+            session,
+            {
+                **base,
+                "request": {
+                    "op": "model.set",
+                    "baseUrl": f"http://127.0.0.1:{server.server_address[1]}/v1",
+                    "model": "compat-model",
+                    "key": "secret-key",
+                    "allowWork": False,
+                    "jsonMode": False,
+                },
+            },
+        )["ok"]
+        first = _request(session, {**base, "request": {"op": "model.test", "confirmed": True}})
+        assert first == {"ok": True, "data": {"model": "compat-model"}}
+        second = _request(session, {**base, "request": {"op": "model.test", "confirmed": True}})
+        assert second == {"ok": False, "error": "MODEL_INVALID_RESPONSE"}
     finally:
         session.close()
         server.shutdown()

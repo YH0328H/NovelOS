@@ -187,11 +187,11 @@ class RemoteProvider:
         try:
             result = json.loads(raw)
         except (ValueError, RecursionError) as exc:
-            raise ModelError("Invalid connection check result") from exc
+            raise ModelError("MODEL_INVALID_RESPONSE") from exc
         if (
             not isinstance(result, dict)
             or set(result) != {"connected"}
             or result["connected"] is not True
         ):
-            raise ModelError("Unexpected connection check result")
+            raise ModelError("MODEL_INVALID_RESPONSE")
         return {"model": self.model}

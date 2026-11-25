@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CanonRevision, DesktopOperations } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
+import { diffLines, summarizeLineDiff } from './approval-diff';
 
 type Source = Pick<DesktopOperations['proposal.createEntity'][0], 'projectId' | 'branchId' | 'id' | 'version' | 'revision'>;
 
@@ -9,7 +10,7 @@ export function EntityCanon({ source, readOnly }: { source: Source; readOnly: bo
   const scope = { projectId, branchId, id };
   const [history, setHistory] = useState<CanonRevision[]>([]);
   const [head, setHead] = useState<number>();
-  const [selected, setSelected] = useState<{ version: number; content: string }>();
+  const [selected, setSelected] = useState<{ version: number; content: string; headContent?: string }>();
   const [proposal, setProposal] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -59,15 +60,36 @@ export function EntityCanon({ source, readOnly }: { source: Source; readOnly: bo
         )}
       </div>
       {error && <p role="alert">{error}</p>}
-      {proposal && <p role="status"><a href={`#/approvals?proposal=${proposal}`}>打开新建的审批提案</a></p>}
+      {proposal && (
+        <div className="approval-apply-callout" role="status">
+          <div className="work-row">
+            <span>已建立受保护提案草稿（尚未生效）。</span>
+            <a href={`#/approvals?proposal=${proposal}`}>前往审批中心处理 →</a>
+            <button
+              type="button"
+              onClick={() => {
+                window.location.hash = `#/approvals?proposal=${proposal}`;
+              }}
+            >
+              立即跳转审批
+            </button>
+          </div>
+        </div>
+      )}
       {!!history.length && (
         <ul className="work-list">
           {history.map((item) => (
             <li key={item.version} className="work-row">
               <button type="button" disabled={busy} onClick={() => void run(async () => {
                 const content = await workspace('canon.entityRead', { ...scope, version: item.version });
-                setSelected({ version: item.version, content });
-              })}>版本 {item.version}</button>
+                const headContent =
+                  head && item.version < head
+                    ? await workspace('canon.entityRead', { ...scope, version: head })
+                    : undefined;
+                setSelected({ version: item.version, content, headContent });
+              })}>
+                {head && item.version < head ? `对比版本 ${item.version}` : `查看版本 ${item.version}`}
+              </button>
               <span>{new Date(item.at).toLocaleString()}</span>
               {item.subject.restore_version !== null && <span>恢复自版本 {item.subject.restore_version}</span>}
               <a href={`#/approvals?proposal=${item.proposalId}`}>审批记录</a>
@@ -79,14 +101,37 @@ export function EntityCanon({ source, readOnly }: { source: Source; readOnly: bo
         <button type="button" disabled={busy} onClick={() => void run(() => page(history.at(-1)!.version))}>更早版本</button>
       )}
       {selected && (
-        <>
-          <label>正史版本 {selected.version}<textarea readOnly rows={8} value={selected.content} /></label>
+        <div className="story-history">
+          <label>正史版本 {selected.version}<textarea readOnly rows={6} value={selected.content} /></label>
+          {selected.headContent !== undefined && head !== undefined && (() => {
+            const rows = diffLines(selected.headContent, selected.content);
+            const summary = summarizeLineDiff(rows);
+            return (
+              <details open className="line-diff-box">
+                <summary>
+                  对比：当前正史 v{head} → 历史版本 v{selected.version}（+{summary.added} / -{summary.removed} 行）
+                </summary>
+                <div className="line-diff-table" role="region" aria-label="历史正史对比">
+                  {rows.map((row, index) => (
+                    <div className={`line-diff-row diff-${row.kind}`} key={index}>
+                      <span className="line-diff-num">{row.beforeLine ?? ''}</span>
+                      <span className="line-diff-num">{row.afterLine ?? ''}</span>
+                      <span className="line-diff-sign">
+                        {row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '}
+                      </span>
+                      <span className="line-diff-text">{row.text || ' '}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            );
+          })()}
           {!readOnly && head !== undefined && selected.version < head && (
             <button type="button" disabled={busy} onClick={() => void run(async () => {
               setProposal(await workspace('proposal.restoreEntity', { ...scope, base: head, source: selected.version, commandId: crypto.randomUUID() }));
-            })}>建立恢复提案</button>
+            })}>发起恢复提案（恢复至版本 {selected.version}）</button>
           )}
-        </>
+        </div>
       )}
     </section>
   );

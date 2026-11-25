@@ -43,11 +43,11 @@ def review_research(gateway: ModelGateway, context: ChapterContext, manuscript: 
     try:
         result = ResearchReview.model_validate_json(raw)
     except ValidationError as exc:
-        raise ModelError("Invalid research review") from exc
+        raise ModelError("MODEL_INVALID_RESPONSE") from exc
     policy = authorize_tool(TOOL_ID, TOOL_VERSION)
     try:
         issues, receipt = tool.locate([item.model_dump() for item in result.evidence_issues])
     except ValueError as exc:
-        raise ModelError("Research review contains unsupported evidence") from exc
+        raise ModelError("MODEL_EVIDENCE_MISMATCH") from exc
     return {**view, "evidenceStatus": "reviewed", "evidenceIssues": issues, "toolCalls": [{**receipt, "policy": policy}],
             "trace": asdict(trace)}

@@ -4,6 +4,25 @@ import { explain, workspace } from './workspace-api';
 import { StyleExperience } from './StyleExperience';
 
 const titles = { author: '作者风格', project: '作品风格', chapter: '章节风格' };
+const layerMeta: Record<StyleLayer, { rank: string; scope: string }> = {
+  author: { rank: '第 4 层 · 全局基线', scope: '跨作品生效，可被作品/章节/任务风格覆盖' },
+  project: { rank: '第 3 层 · 作品覆盖', scope: '覆盖作者风格，支持协同演进对照' },
+  chapter: { rank: '第 2 层 · 章节覆盖', scope: '覆盖作品与作者风格，仅作用于当前章节' },
+};
+
+export function StyleLayerOverview() {
+  return (
+    <section className="cie-manifest-summary" aria-label="四层风格继承与覆盖规则">
+      <div className="work-row">
+        <strong>四层风格继承与覆盖顺序</strong>
+        <span className="workbench-pill">任务风格 &gt; 章节风格 &gt; 作品风格 &gt; 作者风格</span>
+      </div>
+      <p className="workbench-editor-footer">
+        优先级从高到低依次覆盖：本次任务风格（在写作工作台 AI 助手中填写） → 章节风格（写作工作台右侧抽屉） → 作品风格 → 作者风格。风格指令永不覆盖已提交正史事实或受保护约束；任意层级均可冻结或回退历史版本。
+      </p>
+    </section>
+  );
+}
 
 export function StyleProfile({ projectId, branchId, layer, chapterId = null, readOnly }: {
   projectId: string; branchId: string; layer: StyleLayer; chapterId?: string | null; readOnly: boolean;
@@ -47,7 +66,16 @@ export function StyleProfile({ projectId, branchId, layer, chapterId = null, rea
   }
 
   return <section className="story-history" aria-label={titles[layer]} data-unsaved-work={dirty || undefined}>
-    <h3>{titles[layer]}</h3>
+    <div className="work-row">
+      <h3>{titles[layer]}</h3>
+      <span className="workbench-pill">{layerMeta[layer].rank}</span>
+      {head && (
+        <span className={head.frozen ? 'workbench-pill warn' : 'workbench-pill ok'}>
+          {head.frozen ? '已冻结 · 只读' : `版本 ${head.version} · 可编辑`}
+        </span>
+      )}
+    </div>
+    <p className="workbench-editor-footer">{layerMeta[layer].scope}</p>
     {error && <p role="alert">{error}</p>}
     <label>{head ? `版本 ${head.version}${head.frozen ? ' · 已冻结' : ''}` : '风格偏好'}
       <textarea rows={5} maxLength={3000} value={draft} onChange={(event) => setDraft(event.currentTarget.value)}
