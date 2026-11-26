@@ -12,6 +12,8 @@ import { ChapterWriter } from './ChapterWriter';
 import { EntityCanon } from './EntityCanon';
 import { LinkedMediaPreview } from './BranchMedia';
 import { ManuscriptImport } from './ManuscriptImport';
+import { Layers, List, Plus, RefreshCw, ShieldAlert } from './ui/icons';
+import { analyzeTimelineConflicts, classifyForeshadowing } from './ui/narrative-diagnostics';
 
 type Scope = { projectId: string; branchId: string };
 type LinkRule = { name: string; kind: StoryKind; min: number; max: number };
@@ -189,6 +191,7 @@ export function StoryWorkspace({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [railTab, setRailTab] = useState<'chapters' | 'arcs'>('chapters');
+  const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
   const [arcs, setArcs] = useState<StoryDraftRevision[]>([]);
   const [arcsLoaded, setArcsLoaded] = useState(false);
   const [arcFilter, setArcFilter] = useState('');
@@ -340,6 +343,10 @@ export function StoryWorkspace({
     }
   };
 
+  const supportsBoard = !chaptersOnly && (allowedKinds?.includes('story_arc') ?? false);
+  const timelineConflicts =
+    !chaptersOnly && category === 'narrative_event' ? analyzeTimelineConflicts(records) : [];
+
   return (
     <section
       ref={editor}
@@ -347,48 +354,191 @@ export function StoryWorkspace({
       className="story-workspace"
       aria-label={title}
     >
-      <div className="work-row">
-        <h2>{title}</h2>
-        <button type="button" disabled={busy} onClick={() => void run(() => load(null))}>
-          刷新列表
-        </button>
-      </div>
-      <p role="status">
-        {busy
-          ? '正在读取或保存故事档案…'
-          : notice || (readOnly ? '已归档作品 · 只读' : '分支草稿 · 不属于正史')}
-      </p>
-      {error && <p role="alert">{error}</p>}
-      {chaptersOnly && (
-        <ManuscriptImport
-          scope={scope}
-          readOnly={readOnly}
-          onImported={() => void run(() => load(null))}
-        />
-      )}
-      <nav
-        className="work-row"
-        aria-label="档案类型"
-        hidden={chaptersOnly || allowedKinds?.length === 1}
-      >
-        {(Object.entries(kinds) as [StoryKind, string][])
-          .filter(([kind]) => !allowedKinds || allowedKinds.includes(kind))
-          .map(([kind, name]) => (
+      {!chaptersOnly && (
+        <header className="story-toolbar">
+          <div className="work-row">
+            <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 600 }}>{title}</h2>
+            <span className="workbench-pill" role="status">
+              {busy ? '同步中…' : notice || (readOnly ? '只读' : '分支草稿 · 不属于正史')}
+            </span>
+          </div>
+          <div className="work-row">
+            <nav
+              className="spatial-segmented"
+              aria-label="档案类型"
+              hidden={allowedKinds?.length === 1}
+            >
+              {(Object.entries(kinds) as [StoryKind, string][])
+                .filter(([kind]) => !allowedKinds || allowedKinds.includes(kind))
+                .map(([kind, name]) => (
+                  <button
+                    type="button"
+                    key={kind}
+                    aria-pressed={category === kind}
+                    disabled={busy}
+                    onClick={() => {
+                      if (category !== kind) select(undefined, kind);
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+            </nav>
+            {supportsBoard && (
+              <div className="spatial-segmented" role="group" aria-label="剧情视图切换">
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'list'}
+                  onClick={() => setViewMode('list')}
+                >
+                  <List size={13} strokeWidth={1.6} aria-hidden="true" />
+                  <span>列表</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'board'}
+                  onClick={() => setViewMode('board')}
+                >
+                  <Layers size={13} strokeWidth={1.6} aria-hidden="true" />
+                  <span>看板</span>
+                </button>
+              </div>
+            )}
             <button
               type="button"
-              key={kind}
-              aria-pressed={category === kind}
+              className="icon-btn"
               disabled={busy}
-              onClick={() => {
-                if (category !== kind) select(undefined, kind);
-              }}
+              aria-label="刷新列表"
+              title="刷新列表"
+              onClick={() => void run(() => load(null))}
             >
-              {name}
+              <RefreshCw size={13} strokeWidth={1.6} aria-hidden="true" />
             </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={busy}
+                onClick={() => select()}
+              >
+                <Plus size={13} strokeWidth={1.6} aria-hidden="true" />
+                <span>新建{kinds[category]}</span>
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {timelineConflicts.length > 0 && (
+        <section className="workbench-locate-banner" aria-label="时间线时空冲突检测">
+          <div className="work-row">
+            <ShieldAlert size={14} strokeWidth={1.6} aria-hidden="true" />
+            <strong>时空一致性只读诊断（{timelineConflicts.length} 项提示）</strong>
+            <span className="work-note">点击条目定位修正，所有正式变更仍须走审批提案</span>
+          </div>
+          <ul className="work-list">
+            {timelineConflicts.map((c) => (
+              <li key={c.id} style={{ justifyContent: 'space-between' }}>
+                <span>{c.message}</span>
+                {c.eventIds[0] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const found = records.find((r) => r.id === c.eventIds[0]);
+                      if (found) select(found);
+                    }}
+                  >
+                    定位事件
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {chaptersOnly && (
+        <div className="story-import-bar">
+          <ManuscriptImport
+            scope={scope}
+            readOnly={readOnly}
+            onImported={() => void run(() => load(null))}
+          />
+        </div>
+      )}
+      {supportsBoard && viewMode === 'board' && (
+        <div className="kanban-grid" aria-label="剧情状态看板">
+          {(
+            [
+              ['ordered', '已排序编排', visible.filter((item) => item.order !== null)],
+              [
+                'linked',
+                '已关联实体/章节',
+                visible.filter(
+                  (item) =>
+                    item.order === null &&
+                    Object.values(item.references).some((ids) => ids.length > 0),
+                ),
+              ],
+              [
+                'inbox',
+                '待梳理草稿',
+                visible.filter(
+                  (item) =>
+                    item.order === null &&
+                    !Object.values(item.references).some((ids) => ids.length > 0),
+                ),
+              ],
+            ] as const
+          ).map(([colKey, colLabel, items]) => (
+            <section key={colKey} className="kanban-column">
+              <header className="kanban-column-head">
+                <span>{colLabel}</span>
+                <span className="neural-stat-mono">{items.length}</span>
+              </header>
+              {items.length === 0 ? (
+                <p className="work-note" style={{ margin: '6px 2px' }}>
+                  暂无条目
+                </p>
+              ) : (
+                items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="kanban-card"
+                    aria-pressed={current?.id === item.id}
+                    onClick={() => {
+                      if (current?.id !== item.id) select(item);
+                      setViewMode('list');
+                    }}
+                  >
+                    <strong style={{ fontSize: 13 }}>
+                      {item.order === null ? '' : `#${item.order} · `}
+                      {item.title}
+                    </strong>
+                    {item.notes && (
+                      <span className="work-note">
+                        {item.notes.slice(0, 72)}
+                        {item.notes.length > 72 ? '…' : ''}
+                      </span>
+                    )}
+                    <span className="neural-stat-mono">
+                      {kinds[item.kind]} · v{item.version}
+                      {item.kind === 'foreshadowing'
+                        ? ` · ${classifyForeshadowing(item).label}`
+                        : ''}
+                    </span>
+                  </button>
+                ))
+              )}
+            </section>
           ))}
-      </nav>
-      <div className={chaptersOnly ? 'writing-workbench' : 'story-columns'}>
-        <div className={chaptersOnly ? 'workbench-left' : undefined}>
+        </div>
+      )}
+      <div
+        className={chaptersOnly ? 'writing-workbench' : 'story-columns'}
+        hidden={supportsBoard && viewMode === 'board'}
+      >
+        <div className={chaptersOnly ? 'workbench-left' : 'story-rail'}>
           {chaptersOnly && (
             <div className="workbench-tabs" role="tablist" aria-label="章节与大纲导航">
               <button
@@ -413,18 +563,18 @@ export function StoryWorkspace({
           )}
           {chaptersOnly && railTab === 'arcs' ? (
             <div className="story-history">
-              <div className="work-row">
-                <h3>故事线与大纲</h3>
+              <div className="work-row" style={{ justifyContent: 'space-between' }}>
+                <h3 style={{ margin: 0, fontSize: 13 }}>故事线与大纲</h3>
                 {arcFilter && (
                   <button type="button" onClick={() => setArcFilter('')}>
-                    显示全部章节
+                    全部章节
                   </button>
                 )}
               </div>
               {!arcsLoaded ? (
                 <p role="status">正在读取故事线…</p>
               ) : arcs.length === 0 ? (
-                <p>暂无故事线。可在「剧情工作室」创建故事线并关联到章节。</p>
+                <p className="work-note">暂无故事线。可在「剧情工作室」创建并关联到章节。</p>
               ) : (
                 <ul className="story-records">
                   {arcs.map((arc) => (
@@ -438,9 +588,9 @@ export function StoryWorkspace({
                         }}
                       >
                         <span>{arc.title}</span>
-                        <small>版本 {arc.version}</small>
+                        <small>v{arc.version}</small>
                       </button>
-                      {arc.notes && <p className="workbench-arc-note">{arc.notes}</p>}
+                      {arc.notes && <p className="work-note">{arc.notes}</p>}
                     </li>
                   ))}
                 </ul>
@@ -448,27 +598,35 @@ export function StoryWorkspace({
             </div>
           ) : (
             <>
-              <div className="work-row">
-                <h3>{kinds[category]}</h3>
-                {!readOnly && (
-                  <button type="button" disabled={busy} onClick={() => select()}>
-                    {chaptersOnly ? '新建章节' : '新建档案'}
+              <div className="work-row" style={{ justifyContent: 'space-between' }}>
+                <h3 style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  {kinds[category]}（{visible.length}）
+                </h3>
+                {chaptersOnly && !readOnly && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={busy}
+                    onClick={() => select()}
+                  >
+                    <Plus size={12} strokeWidth={1.6} aria-hidden="true" />
+                    <span>新建章节</span>
                   </button>
                 )}
               </div>
               {chaptersOnly && arcFilter && (
                 <div className="work-row">
                   <span className="workbench-pill">
-                    已按故事线筛选：
+                    故事线：
                     {arcs.find((item) => item.id === arcFilter)?.title ?? arcFilter.slice(0, 8)}
                   </span>
                   <button type="button" onClick={() => setArcFilter('')}>
-                    清除筛选
+                    清除
                   </button>
                 </div>
               )}
               {visible.length === 0 && !busy && (
-                <p>
+                <p className="work-note">
                   {error
                     ? '未能载入档案。'
                     : arcFilter
@@ -487,11 +645,11 @@ export function StoryWorkspace({
                         if (current?.id !== item.id) select(item);
                       }}
                     >
-                      <span>
+                      <span className="story-record-title">
                         {item.order === null ? '' : `${item.order} · `}
                         {item.title}
                       </span>
-                      <small>版本 {item.version}</small>
+                      <small className="neural-stat-mono">v{item.version}</small>
                     </button>
                   </li>
                 ))}
