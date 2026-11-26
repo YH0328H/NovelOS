@@ -8,6 +8,7 @@ import type {
   WorkflowRestrictions,
 } from '../../../packages/shared-types/desktop-workspace';
 import { RuntimePerformancePanel } from './RuntimePerformance';
+import { Activity, ShieldAlert, ShieldCheck, SlidersHorizontal } from './ui/icons';
 import { WorkflowBudgets } from './WorkflowBudgets';
 import { explain, workspace } from './workspace-api';
 import { WorkflowRuns, workflowPermissionLabel } from './WorkflowRuns';
@@ -64,37 +65,88 @@ export function CommandOverview({
       window.clearTimeout(timer);
     };
   }, []);
+  const totalRunning = rows?.reduce((sum, r) => sum + r.running + r.queued, 0) ?? 0;
+  const totalApprovals = rows?.reduce((sum, r) => sum + r.approvals + r.reviewing, 0) ?? 0;
+  const totalAttention = rows?.reduce((sum, r) => sum + r.attention, 0) ?? 0;
+
   return (
-    <section aria-labelledby="command-overview-title">
-      <h2 id="command-overview-title">全局总览</h2>
+    <section
+      aria-labelledby="command-overview-title"
+      className="glass-surface-card"
+      style={{ display: 'grid', gap: 14 }}
+    >
+      <div className="work-row" style={{ justifyContent: 'space-between' }}>
+        <div className="work-row">
+          <Activity size={16} strokeWidth={1.6} aria-hidden="true" />
+          <h2 id="command-overview-title" style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
+            运行总览
+          </h2>
+        </div>
+        <span className="neural-stat-mono">{rows ? `${rows.length} 个分支` : '同步中…'}</span>
+      </div>
+
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <span className="kpi-label">运行中 / 排队</span>
+          <strong className="kpi-value">{totalRunning}</strong>
+          <span className="work-note">当前活跃模型与工作流任务</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">待作者确认 / 审批</span>
+          <strong
+            className="kpi-value"
+            style={totalApprovals > 0 ? { color: 'var(--status-pending)' } : undefined}
+          >
+            {totalApprovals}
+          </strong>
+          <span className="work-note">受保护变更须经作者明确决策</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">需关注异常</span>
+          <strong
+            className="kpi-value"
+            style={totalAttention > 0 ? { color: 'var(--status-error)' } : undefined}
+          >
+            {totalAttention}
+          </strong>
+          <span className="work-note">失败、超预算或阻塞中的任务</span>
+        </div>
+      </div>
+
       {error ? <p role="alert">{error}</p> : !rows ? <p role="status">正在读取作品状态…</p> : null}
-      {!error && rows?.length === 0 && <p>暂无作品分支。</p>}
-      {!error && rows && (
+      {!error && rows?.length === 0 && <p className="work-note">暂无作品分支。</p>}
+      {!error && rows && rows.length > 0 && (
         <ul className="work-list">
           {rows.map((row) => (
-            <li key={row.branchId}>
-              <strong>
-                {row.projectName} / {row.branchName}
-                {row.archived ? '（已归档）' : ''}
-              </strong>
-              <span>
-                运行 {row.running} · 排队 {row.queued} · 待作者确认 {row.reviewing} · 需处理{' '}
-                {row.attention}
-              </span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onOpen(row.projectId, row.branchId)}
-              >
-                打开任务
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onOpen(row.projectId, row.branchId, true)}
-              >
-                审批与应用 {row.approvals}
-              </button>
+            <li key={row.branchId} style={{ justifyContent: 'space-between' }}>
+              <div className="work-row">
+                <strong>
+                  {row.projectName} / {row.branchName}
+                </strong>
+                {row.archived && <span className="workbench-pill">只读</span>}
+                <span className="neural-stat-mono">
+                  运行 {row.running} · 排队 {row.queued} · 待确认 {row.reviewing} · 需处理{' '}
+                  {row.attention}
+                </span>
+              </div>
+              <div className="work-row">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onOpen(row.projectId, row.branchId)}
+                >
+                  打开任务
+                </button>
+                <button
+                  type="button"
+                  className={row.approvals > 0 ? 'btn-primary' : undefined}
+                  disabled={busy}
+                  onClick={() => onOpen(row.projectId, row.branchId, true)}
+                >
+                  <ShieldCheck size={13} strokeWidth={1.6} aria-hidden="true" />
+                  <span>审批 ({row.approvals})</span>
+                </button>
+              </div>
             </li>
           ))}
         </ul>
@@ -112,6 +164,7 @@ export function CommandCenter({
   readOnly: boolean;
   workflowId?: string;
 }) {
+  const [diagnosticMode, setDiagnosticMode] = useState(false);
   const [view, setView] = useState<
     'tasks' | 'agents' | 'capabilities' | 'contexts' | 'performance' | 'budgets' | 'approvals'
   >('tasks');
@@ -128,47 +181,83 @@ export function CommandCenter({
     setView(next);
   }
   const scopeKey = `${scope.projectId}:${scope.branchId}`;
+  const authorViews: readonly [typeof view, string][] = [
+    ['tasks', '任务与工作流'],
+    ['budgets', '预算与限额'],
+    ['approvals', '审批与应用'],
+  ];
+  const advancedViews: readonly [typeof view, string][] = [
+    ...authorViews,
+    ['agents', '模型与 Agent'],
+    ['capabilities', '能力与权限矩阵'],
+    ['contexts', 'CIE 上下文'],
+    ['performance', '成本与质量'],
+  ];
+  const visibleViews = diagnosticMode ? advancedViews : authorViews;
+
   return (
-    <section ref={content} id="branch-command" aria-label="指挥中心">
-      <div className="work-row command-view" role="group" aria-label="分支视图">
-        <button type="button" aria-pressed={view === 'tasks'} onClick={() => openView('tasks')}>
-          任务与工作流
-        </button>
-        <button type="button" aria-pressed={view === 'agents'} onClick={() => openView('agents')}>
-          模型与 Agent
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === 'capabilities'}
-          onClick={() => openView('capabilities')}
-        >
-          能力调度
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === 'contexts'}
-          onClick={() => openView('contexts')}
-        >
-          上下文
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === 'performance'}
-          onClick={() => openView('performance')}
-        >
-          成本与质量
-        </button>
-        <button type="button" aria-pressed={view === 'budgets'} onClick={() => openView('budgets')}>
-          预算
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === 'approvals'}
-          onClick={() => openView('approvals')}
-        >
-          审批与应用
-        </button>
+    <section
+      ref={content}
+      id="branch-command"
+      aria-label="指挥中心"
+      className="glass-surface-card"
+      style={{ display: 'grid', gap: 14 }}
+    >
+      <div
+        className="work-row"
+        style={{
+          justifyContent: 'space-between',
+          paddingBlockEnd: 10,
+          borderBlockEnd: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div className="spatial-segmented" role="group" aria-label="分支视图">
+          {visibleViews.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={view === key}
+              onClick={() => openView(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="spatial-segmented" role="group" aria-label="诊断视图模式">
+          <button
+            type="button"
+            aria-pressed={!diagnosticMode}
+            onClick={() => {
+              setDiagnosticMode(false);
+              if (!authorViews.some(([k]) => k === view)) openView('tasks');
+            }}
+          >
+            普通作者模式
+          </button>
+          <button
+            type="button"
+            aria-pressed={diagnosticMode}
+            onClick={() => setDiagnosticMode(true)}
+          >
+            <SlidersHorizontal size={12} strokeWidth={1.6} aria-hidden="true" />
+            <span>高级诊断模式</span>
+          </button>
+        </div>
       </div>
+
+      {!diagnosticMode && (
+        <p className="work-note" style={{ margin: 0 }}>
+          <ShieldAlert
+            size={13}
+            strokeWidth={1.6}
+            style={{ display: 'inline', verticalAlign: '-2px', marginInlineEnd: 5 }}
+            aria-hidden="true"
+          />
+          普通作者模式聚焦任务运行、预算余额与待审批变更；如需查看 CIE Manifest、模型日志或本机 MCP
+          连接器，请切换右上角「高级诊断模式」。
+        </p>
+      )}
       {view === 'tasks' && (
         <WorkflowRuns
           key={`${scopeKey}:${selectedRun ?? 'runs'}`}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type {
   Branch,
   CommandBranchOverview,
@@ -6,8 +6,11 @@ import type {
   StoryDraftRevision,
 } from '../../../packages/shared-types/desktop-workspace';
 import {
+  clusterOverflowNodes,
+  collectNeighborhood,
   initializeForceNodes,
   ORBIT_RADII,
+  selectIssueNodeIds,
   stepForceSimulation,
   type ForceGraphLink,
   type ForceGraphNode,
@@ -15,7 +18,20 @@ import {
   type GraphNodeStatus,
   type GraphOrbit,
 } from './force-graph';
-import { SearchIcon } from './NarrativeIcons';
+import { isEditableTarget, isImeComposing } from './ui/commands';
+import {
+  Clock,
+  List,
+  MessageSquareLock,
+  Minus,
+  Network,
+  PenTool,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  X,
+} from './ui/icons';
 import { recordHref, storyKindLabels, storyRoute } from './workspace-navigation';
 import { SpatialSearch } from './SpatialSearch';
 import { OnboardingGuide } from './OnboardingGuide';
@@ -30,57 +46,157 @@ type Props = {
   branches: Branch[];
   branchId?: string;
   projectId?: string;
+  telemetry?: CommandBranchOverview;
   busy: boolean;
   onProject: (item: Project) => void;
   onBranch: (item: Branch) => void;
+  onOpenRewind?: () => void;
+  onOpenSideChat?: () => void;
 };
+
+type OrbitCounts = Record<GraphOrbit, { shown: number; total: number }>;
 
 const compactQuery = '(max-width: 899px), (max-height: 619px)';
 
-function statusFill(status: GraphNodeStatus, orbit: GraphOrbit): string {
-  if (status === 'pending_approval') return '#FBBF24';
-  if (status === 'active_task') return '#22D3EE';
-  if (status === 'error') return '#F87171';
-  if (orbit === 0) return '#22D3EE';
-  if (orbit === 1) return '#E2E8F0';
-  if (orbit === 2) return '#94A3B8';
-  return '#64748B';
+function statusTone(status: GraphNodeStatus, orbit: GraphOrbit): string {
+  if (status === 'pending_approval') return 'var(--status-pending)';
+  if (status === 'active_task') return 'var(--accent)';
+  if (status === 'error') return 'var(--status-error)';
+  if (orbit === 0) return 'var(--ink-primary)';
+  if (orbit === 1) return 'var(--ink-primary)';
+  if (orbit === 2) return 'var(--ink-secondary)';
+  return 'var(--ink-muted)';
 }
 
-function statusHalo(status: GraphNodeStatus, selected: boolean): string {
-  if (selected) return '#22D3EE';
-  if (status === 'pending_approval') return '#FBBF24';
-  if (status === 'error') return '#F87171';
-  return '#22D3EE';
+function statusGlyph(status: GraphNodeStatus, orbit: GraphOrbit): string {
+  if (status === 'pending_approval') return '◆';
+  if (status === 'error') return '▲';
+  if (status === 'active_task') return '●';
+  if (orbit === 0) return '▣';
+  return '○';
 }
 
 function statusLabel(status: GraphNodeStatus): string {
   if (status === 'pending_approval') return '待审批';
-  if (status === 'active_task') return '有活动任务';
-  if (status === 'error') return '出错';
+  if (status === 'active_task') return '进行中';
+  if (status === 'error') return '冲突/出错';
   return '正常';
 }
 
 const ORBIT_META: Record<GraphOrbit, string> = {
-  0: '中枢 · 当前作品',
+  0: 'ORBIT 00 · 当前作品中枢',
   1: 'ORBIT 01 · 人物 / 世界实体 / 故事线',
   2: 'ORBIT 02 · 章节 / 叙事事件',
   3: 'ORBIT 03 · 伏笔 / 知识记录',
 };
+
+const EMPTY_COUNTS: OrbitCounts = {
+  0: { shown: 0, total: 0 },
+  1: { shown: 0, total: 0 },
+  2: { shown: 0, total: 0 },
+  3: { shown: 0, total: 0 },
+};
+
+function renderNodeGeometry(node: ForceGraphNode, isSelected: boolean) {
+  const stroke = isSelected ? 'var(--accent)' : statusTone(node.status, node.orbit);
+  const fill =
+    node.orbit === 0
+      ? 'var(--action-primary-bg)'
+      : node.status === 'pending_approval'
+        ? 'var(--status-pending-soft)'
+        : node.status === 'error'
+          ? 'var(--status-error-soft)'
+          : node.status === 'active_task'
+            ? 'var(--accent-soft)'
+            : 'var(--surface-panel)';
+  const r = node.radius;
+
+  if (node.status === 'pending_approval') {
+    const d = r + 1.5;
+    return (
+      <polygon
+        points={`0,${-d} ${d},0 0,${d} ${-d},0`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={isSelected ? 2 : 1.5}
+      />
+    );
+  }
+  if (node.status === 'error') {
+    const d = r + 1.5;
+    return (
+      <polygon
+        points={`0,${-d} ${d * 0.95},${d * 0.85} ${-d * 0.95},${d * 0.85}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={isSelected ? 2 : 1.5}
+      />
+    );
+  }
+  if (node.orbit === 0) {
+    const size = r * 1.45;
+    return (
+      <rect
+        x={-size / 2}
+        y={-size / 2}
+        width={size}
+        height={size}
+        rx={7}
+        fill={fill}
+        stroke={isSelected ? 'var(--accent)' : 'var(--border-strong)'}
+        strokeWidth={isSelected ? 2 : 1.25}
+      />
+    );
+  }
+  return (
+    <>
+      {node.status === 'active_task' && (
+        <circle
+          r={r + 4.5}
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth={1}
+          strokeDasharray="3 3"
+        />
+      )}
+      <circle
+        r={r}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={isSelected ? 2 : 1.4}
+        strokeDasharray={node.kind === 'foreshadowing' ? '3 2' : undefined}
+      />
+      {node.kind === 'foreshadowing' && (
+        <text
+          y={3.5}
+          textAnchor="middle"
+          fontSize={10}
+          fill="var(--ink-secondary)"
+          pointerEvents="none"
+        >
+          ?
+        </text>
+      )}
+    </>
+  );
+}
 
 export function SpatialHome({
   visible,
   active,
   scopeLabel,
   projects,
-  branches,
   branchId,
   projectId,
+  telemetry,
   busy,
   onProject,
-  onBranch,
+  onOpenRewind,
+  onOpenSideChat,
 }: Props) {
   const [preferredLayout, setPreferredLayout] = useState<'space' | 'list'>();
+  const [viewMode, setViewMode] = useState<'all' | 'issues'>('all');
+  const [hopDepth, setHopDepth] = useState<1 | 2 | 3>(1);
   const [compact, setCompact] = useState(() => window.matchMedia(compactQuery).matches);
   const [reducedMotion, setReducedMotion] = useState(
     () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -97,6 +213,7 @@ export function SpatialHome({
   const [searchOpen, setSearchOpen] = useState(false);
   const [nodes, setNodes] = useState<ForceGraphNode[]>([]);
   const [links, setLinks] = useState<ForceGraphLink[]>([]);
+  const [orbitTotals, setOrbitTotals] = useState<OrbitCounts>(EMPTY_COUNTS);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
@@ -127,6 +244,31 @@ export function SpatialHome({
     };
   }, []);
 
+  // Global 'L' hotkey when SpatialHome is visible (lossless Space <-> 2D List toggle)
+  useEffect(() => {
+    if (!visible) return;
+    const onGlobalKey = (event: globalThis.KeyboardEvent) => {
+      if (
+        isImeComposing(event) ||
+        isEditableTarget(event.target) ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (event.key.toLowerCase() === 'l') {
+        event.preventDefault();
+        setPreferredLayout((prev) => {
+          const current = prev ?? fallback.defaultLayout;
+          return current === 'space' ? 'list' : 'space';
+        });
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [visible, fallback.defaultLayout]);
+
   function reheat(initialAlpha = 0.85) {
     alphaRef.current = Math.max(alphaRef.current, initialAlpha);
     if (rafRef.current) return;
@@ -150,7 +292,7 @@ export function SpatialHome({
     };
   }, []);
 
-  // Build real 3-orbit force-directed neural graph from backend data
+  // Build real 3-orbit survey graph from backend snapshot
   useEffect(() => {
     if (!visible) return;
     let mounted = true;
@@ -159,12 +301,18 @@ export function SpatialHome({
     setLoadError('');
 
     const currentProject = projects.find((item) => item.id === projectId);
-    const coreLabel = currentProject ? currentProject.name : '叙事测绘中枢';
+    const coreLabel = currentProject ? currentProject.name : '未选择作品';
 
     async function loadGraph() {
       setLoading(true);
       const inputs: ForceGraphNodeInput[] = [];
       const graphLinks: ForceGraphLink[] = [];
+      const totals: OrbitCounts = {
+        0: { shown: 1, total: 1 },
+        1: { shown: 0, total: 0 },
+        2: { shown: 0, total: 0 },
+        3: { shown: 0, total: 0 },
+      };
       let coreStatus: GraphNodeStatus = 'default';
       let branchSnap: CommandBranchOverview | undefined;
 
@@ -190,7 +338,7 @@ export function SpatialHome({
       inputs.push({
         id: 'core',
         label: coreLabel,
-        subtitle: scopeLabel ?? '未选择作品 · 点击进入作品库',
+        subtitle: scopeLabel ?? '选择或创建作品开始测绘',
         orbit: 0,
         kind: 'core',
         status: coreStatus,
@@ -198,7 +346,7 @@ export function SpatialHome({
         route: 'projects',
         notes: branchSnap
           ? `待审批 ${branchSnap.approvals} · 运行中 ${branchSnap.running} · 排队 ${branchSnap.queued}`
-          : '选择作品后，三层轨道将自动映射人物、世界实体、故事线、章节、事件、伏笔与知识记录。',
+          : '选择作品后，三层同心标尺将映射当前分支的人物、世界实体、故事线、章节、事件、伏笔与知识记录。',
       });
 
       if (active && projectId && branchId) {
@@ -235,6 +383,10 @@ export function SpatialHome({
               workspace('research.search', { projectId, branchId, query: '', after: null }),
             ]);
 
+          totals[1].total = chars.items.length + worlds.items.length + arcs.items.length;
+          totals[2].total = chapters.items.length + events.items.length;
+          totals[3].total = foreshadows.items.length + researchNotes.length;
+
           const nodeIds = new Set<string>(['core']);
           const addStory = (
             rec: StoryDraftRevision,
@@ -243,6 +395,7 @@ export function SpatialHome({
           ) => {
             if (nodeIds.has(rec.id)) return;
             nodeIds.add(rec.id);
+            totals[orbit].shown += 1;
             inputs.push({
               id: rec.id,
               label: rec.title,
@@ -271,25 +424,24 @@ export function SpatialHome({
             });
           };
 
-          // Orbit 1: Characters, World Entities, Story Arcs
-          chars.items.slice(0, 10).forEach((rec) => addStory(rec, 1));
-          worlds.items.slice(0, 8).forEach((rec) => addStory(rec, 1));
-          arcs.items.slice(0, 6).forEach((rec) => addStory(rec, 1));
+          // Budgeted per-orbit projection (max 120 screen budget)
+          chars.items.slice(0, 16).forEach((rec) => addStory(rec, 1));
+          worlds.items.slice(0, 12).forEach((rec) => addStory(rec, 1));
+          arcs.items.slice(0, 8).forEach((rec) => addStory(rec, 1));
 
-          // Orbit 2: Chapters, Narrative Events
           chapters.items
-            .slice(0, 12)
+            .slice(0, 20)
             .forEach((rec) =>
               addStory(rec, 2, branchSnap && branchSnap.running > 0 ? 'active_task' : 'default'),
             );
-          events.items.slice(0, 10).forEach((rec) => addStory(rec, 2));
+          events.items.slice(0, 14).forEach((rec) => addStory(rec, 2));
 
-          // Orbit 3: Foreshadowing, Research / Knowledge
-          foreshadows.items.slice(0, 10).forEach((rec) => addStory(rec, 3));
-          for (const note of researchNotes.slice(0, 10)) {
+          foreshadows.items.slice(0, 14).forEach((rec) => addStory(rec, 3));
+          for (const note of researchNotes.slice(0, 14)) {
             const id = `res:${note.id}`;
             if (nodeIds.has(id)) continue;
             nodeIds.add(id);
+            totals[3].shown += 1;
             const noteStatus: GraphNodeStatus =
               note.status === 'Contested'
                 ? 'pending_approval'
@@ -316,7 +468,7 @@ export function SpatialHome({
             graphLinks.push({ id: `orbit:${id}`, source: 'core', target: id, kind: 'orbit' });
           }
 
-          // Real semantic edges: Character relationships
+          // Real semantic edges
           for (const rel of rels.items) {
             const pair = rel.references.characters ?? [];
             if (pair.length >= 2 && nodeIds.has(pair[0]!) && nodeIds.has(pair[1]!)) {
@@ -330,7 +482,6 @@ export function SpatialHome({
             }
           }
 
-          // Real semantic edges: Story Arcs -> Characters
           for (const arc of arcs.items) {
             for (const cid of arc.references.characters ?? []) {
               if (nodeIds.has(arc.id) && nodeIds.has(cid)) {
@@ -345,7 +496,6 @@ export function SpatialHome({
             }
           }
 
-          // Real semantic edges: Chapters -> Arc / Viewpoint / Events
           for (const ch of chapters.items) {
             const refs: Array<[string[] | undefined, string]> = [
               [ch.references.arc, '所属故事线'],
@@ -367,7 +517,6 @@ export function SpatialHome({
             }
           }
 
-          // Real semantic edges: Narrative Events -> Participants / Location / Chapter
           for (const ev of events.items) {
             const refs: Array<[string[] | undefined, string]> = [
               [ev.references.participants, '参与人物'],
@@ -389,7 +538,6 @@ export function SpatialHome({
             }
           }
 
-          // Real semantic edges: Foreshadowing -> Planted / Payoff chapters
           for (const fs of foreshadows.items) {
             for (const pid of fs.references.planted ?? []) {
               if (nodeIds.has(fs.id) && nodeIds.has(pid)) {
@@ -419,13 +567,13 @@ export function SpatialHome({
         }
       }
 
-      // If no project selected or empty branch, show orbital navigation entry nodes so the 3-orbit graph is immediately meaningful
+      // Navigation entry nodes when no project/records exist yet (explicitly labeled as navigation entries)
       if (inputs.length === 1) {
         const entryNodes: ForceGraphNodeInput[] = [
           {
             id: 'nav:characters',
             label: '人物工作室',
-            subtitle: '第一轨道 · 人物',
+            subtitle: '入口 · 第一轨道',
             orbit: 1,
             kind: 'character',
             status: 'default',
@@ -434,8 +582,8 @@ export function SpatialHome({
           },
           {
             id: 'nav:world',
-            label: '世界实体',
-            subtitle: '第一轨道 · 世界观',
+            label: '世界观',
+            subtitle: '入口 · 第一轨道',
             orbit: 1,
             kind: 'world_entity',
             status: 'default',
@@ -444,8 +592,8 @@ export function SpatialHome({
           },
           {
             id: 'nav:plot',
-            label: '故事线',
-            subtitle: '第一轨道 · 剧情',
+            label: '剧情与故事线',
+            subtitle: '入口 · 第一轨道',
             orbit: 1,
             kind: 'story_arc',
             status: 'default',
@@ -455,7 +603,7 @@ export function SpatialHome({
           {
             id: 'nav:writing',
             label: '写作工作台',
-            subtitle: '第二轨道 · 章节',
+            subtitle: '入口 · 第二轨道',
             orbit: 2,
             kind: 'chapter',
             status: 'default',
@@ -465,7 +613,7 @@ export function SpatialHome({
           {
             id: 'nav:timeline',
             label: '时间线',
-            subtitle: '第二轨道 · 叙事事件',
+            subtitle: '入口 · 第二轨道',
             orbit: 2,
             kind: 'narrative_event',
             status: 'default',
@@ -485,7 +633,7 @@ export function SpatialHome({
           {
             id: 'nav:research',
             label: '研究中心',
-            subtitle: '第三轨道 · 知识记录',
+            subtitle: '入口 · 第三轨道',
             orbit: 3,
             kind: 'research',
             status: 'default',
@@ -495,7 +643,7 @@ export function SpatialHome({
           {
             id: 'nav:command',
             label: 'Command Center',
-            subtitle: '运行与任务调度',
+            subtitle: '运行与预算',
             orbit: 3,
             kind: 'route',
             status: branchSnap && branchSnap.running > 0 ? 'active_task' : 'default',
@@ -504,6 +652,8 @@ export function SpatialHome({
           },
         ];
         for (const item of entryNodes) {
+          totals[item.orbit].shown += 1;
+          totals[item.orbit].total += 1;
           inputs.push(item);
           graphLinks.push({
             id: `orbit:${item.id}`,
@@ -515,17 +665,18 @@ export function SpatialHome({
       }
 
       if (!mounted) return;
-      const initialized = initializeForceNodes(inputs, graphLinks);
-      // Pre-settle a few frames for clean initial spring layout
+      const clustered = clusterOverflowNodes(inputs, graphLinks, 120);
+      const initialized = initializeForceNodes(clustered.nodes, clustered.links);
       for (let i = 0; i < 45; i++) {
-        stepForceSimulation(initialized, graphLinks, 0.9);
+        stepForceSimulation(initialized, clustered.links, 0.9);
       }
       nodesRef.current = initialized;
-      linksRef.current = graphLinks;
+      linksRef.current = clustered.links;
       setNodes([...initialized]);
-      setLinks(graphLinks);
+      setLinks(clustered.links);
+      setOrbitTotals(totals);
       setLoading(false);
-      if (!reducedMotion) reheat(0.45);
+      if (!reducedMotion) reheat(0.4);
     }
 
     void loadGraph();
@@ -539,7 +690,7 @@ export function SpatialHome({
     const svg = svgRef.current;
     if (!svg || !visible || layout !== 'space') return;
     function onWheel(event: WheelEvent) {
-      if (event.ctrlKey || event.metaKey || !event.deltaY) return;
+      if (!event.deltaY) return;
       event.preventDefault();
       const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
       setCamera((c) => ({ ...c, zoom: Math.min(2.6, Math.max(0.45, c.zoom * factor)) }));
@@ -641,6 +792,7 @@ export function SpatialHome({
   }
 
   function onKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (isImeComposing(event) || isEditableTarget(event.target)) return;
     if (event.key === 'Escape') {
       if (searchOpen) setSearchOpen(false);
       else if (selectedId) setSelectedId(undefined);
@@ -653,25 +805,30 @@ export function SpatialHome({
     }
   }
 
-  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const focusId = hoveredId ?? selectedId;
-  const connectedSet = new Set<string>();
-  if (focusId) {
-    connectedSet.add(focusId);
-    for (const l of links) {
-      if (l.kind === 'orbit') continue;
-      if (l.source === focusId) connectedSet.add(l.target);
-      if (l.target === focusId) connectedSet.add(l.source);
-    }
-  }
+  const issueNodeIds = useMemo(() => selectIssueNodeIds(nodes, links), [nodes, links]);
+  const visibleNodes = useMemo(
+    () => (viewMode === 'issues' ? nodes.filter((n) => issueNodeIds.has(n.id)) : nodes),
+    [nodes, viewMode, issueNodeIds],
+  );
+  const visibleNodeMap = useMemo(() => new Map(visibleNodes.map((n) => [n.id, n])), [visibleNodes]);
+  const visibleLinks = useMemo(
+    () => links.filter((l) => visibleNodeMap.has(l.source) && visibleNodeMap.has(l.target)),
+    [links, visibleNodeMap],
+  );
 
-  const selectedNode = selectedId ? nodeMap.get(selectedId) : undefined;
+  const focusId = hoveredId ?? selectedId;
+  const connectedSet = useMemo(() => {
+    if (!focusId) return new Set<string>();
+    return collectNeighborhood(focusId, visibleLinks, hopDepth);
+  }, [focusId, visibleLinks, hopDepth]);
+
+  const selectedNode = selectedId ? visibleNodeMap.get(selectedId) : undefined;
   const selectedLinks = selectedId
-    ? links.filter(
+    ? visibleLinks.filter(
         (l) => l.kind !== 'orbit' && (l.source === selectedId || l.target === selectedId),
       )
     : [];
-  const relationCount = links.filter((l) => l.kind !== 'orbit').length;
+  const relationCount = visibleLinks.filter((l) => l.kind !== 'orbit').length;
 
   return (
     <div className="neural-home" hidden={!visible} onKeyDown={onKey}>
@@ -682,106 +839,127 @@ export function SpatialHome({
       )}
       {loadError && <p role="alert">{loadError}</p>}
 
-      {/* Floating Top Glass HUD */}
-      <div className="neural-hud-top" aria-label="空间神经图控制栏">
-        <div className="glass-pill">
-          <label className="spatial-scope-select">
-            <span className="sr-only">选择作品</span>
-            <select
-              value={projectId ?? ''}
-              disabled={!active || busy || !projects.length}
-              onChange={(event) => {
-                const next = projects.find(({ id }) => id === event.currentTarget.value);
-                if (next) onProject(next);
-              }}
-            >
-              <option value="" disabled>
-                选择作品
-              </option>
-              {projects.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                  {item.archived ? '（已归档）' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {branches.length > 0 && (
-            <label className="spatial-scope-select">
-              <span className="sr-only">选择分支</span>
-              <select
-                disabled={busy}
-                value={branchId ?? ''}
-                onChange={(event) => {
-                  const next = branches.find(({ id }) => id === event.target.value);
-                  if (next) onBranch(next);
-                }}
-              >
-                {branches.map(({ id, name }) => (
-                  <option value={id} key={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+      {/* Cockpit Hero Strip: Current Focus + Direct Actions */}
+      <section className="cockpit-hero-strip" aria-label="创作驾驶舱快速入口">
+        <div className="cockpit-hero-title">
+          <span className="cockpit-hero-kicker">COCKPIT SURVEY</span>
+          <h2>{scopeLabel ?? '欢迎进入 NovelOS 创作驾驶舱'}</h2>
+          <p className="work-note" style={{ margin: 0 }}>
+            {telemetry
+              ? `运行中 ${telemetry.running + telemetry.queued} · 待审批 ${telemetry.approvals} · 需关注 ${telemetry.attention}`
+              : '在左上角切换作品与分支，或点击右侧按钮直接进入写作与时间旅行'}
+          </p>
+        </div>
+        <div className="cockpit-hero-actions">
+          <a className="swiss-btn is-primary" href="#/writing">
+            <PenTool size={14} strokeWidth={1.6} aria-hidden="true" />
+            <span>进入写作台</span>
+          </a>
+          <a className="swiss-btn" href="#/approvals">
+            <ShieldCheck size={14} strokeWidth={1.6} aria-hidden="true" />
+            <span>
+              审批队列{telemetry && telemetry.approvals > 0 ? ` (${telemetry.approvals})` : ''}
+            </span>
+          </a>
+          {onOpenRewind && (
+            <button type="button" className="swiss-btn" onClick={onOpenRewind}>
+              <Clock size={14} strokeWidth={1.6} aria-hidden="true" />
+              <span>Rewind</span>
+            </button>
           )}
+          {onOpenSideChat && (
+            <button type="button" className="swiss-btn" onClick={onOpenSideChat}>
+              <MessageSquareLock size={14} strokeWidth={1.6} aria-hidden="true" />
+              <span>私密顾问</span>
+            </button>
+          )}
+        </div>
+      </section>
 
-          <span className="glass-divider" aria-hidden="true" />
+      {/* Precision Map Controls Bar */}
+      <div className="spatial-toolbar" aria-label="空间测绘控制栏">
+        <div className="spatial-toolbar-group">
+          <div className="spatial-segmented" role="group" aria-label="信息过滤视图">
+            <button
+              type="button"
+              aria-pressed={viewMode === 'all'}
+              onClick={() => setViewMode('all')}
+            >
+              全景
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'issues'}
+              onClick={() => setViewMode('issues')}
+              title="聚焦待审批、冲突、进行中与伏笔及其关联节点"
+            >
+              问题聚焦
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className="glass-btn"
-            aria-expanded={searchOpen}
-            onClick={() => setSearchOpen((v) => !v)}
-          >
-            <SearchIcon size={13} />
+          <div className="spatial-segmented" role="group" aria-label="关联跳数">
+            {([1, 2, 3] as const).map((h) => (
+              <button
+                key={h}
+                type="button"
+                aria-pressed={hopDepth === h}
+                onClick={() => setHopDepth(h)}
+                title={`聚焦节点时高亮 ${h} 跳关系`}
+              >
+                {h}-hop
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="spatial-toolbar-group">
+          <button type="button" aria-expanded={searchOpen} onClick={() => setSearchOpen((v) => !v)}>
+            <Search size={13} strokeWidth={1.6} aria-hidden="true" />
             <span>检索</span>
           </button>
 
-          <div className="spatial-segmented" role="group" aria-label="视图切换">
+          <div className="spatial-segmented" role="group" aria-label="视图切换 (L)">
             <button
               type="button"
               aria-pressed={layout === 'space'}
               onClick={() => setPreferredLayout('space')}
             >
-              神经图
+              <Network size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>测绘图</span>
             </button>
             <button
               type="button"
               aria-pressed={layout === 'list'}
               onClick={() => setPreferredLayout('list')}
             >
-              2D 列表
+              <List size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>2D 列表</span>
             </button>
           </div>
-
-          <a className="glass-btn is-accent" href="#/writing">
-            写作台
-          </a>
         </div>
-
-        {searchOpen && (
-          <div className="spatial-hud-search-pop">
-            <SpatialSearch
-              projectId={projectId}
-              branchId={branchId}
-              scopeLabel={scopeLabel}
-              projects={projects}
-              busy={busy}
-              onProject={(item) => {
-                onProject(item);
-                setSearchOpen(false);
-              }}
-            />
-          </div>
-        )}
       </div>
+
+      {searchOpen && (
+        <div className="spatial-search-drawer">
+          <SpatialSearch
+            projectId={projectId}
+            branchId={branchId}
+            scopeLabel={scopeLabel}
+            projects={projects}
+            busy={busy}
+            onProject={(item) => {
+              onProject(item);
+              setSearchOpen(false);
+            }}
+          />
+        </div>
+      )}
 
       {active && projects.length === 0 && (
         <OnboardingGuide hasProject={false} projectSelected={false} />
       )}
 
-      {/* Main Force-Directed Neural Graph OR 2D Equivalent List */}
+      {/* Main Precision Survey Graph OR 2D Equivalent List (Shared Selection & Filter State) */}
       {layout === 'space' ? (
         <div className="neural-stage" aria-busy={loading}>
           <svg
@@ -790,58 +968,61 @@ export function SpatialHome({
             viewBox="-520 -430 1040 860"
             preserveAspectRatio="xMidYMid meet"
             role="img"
-            aria-label="NovelOS 三层轨道力导向神经图"
+            aria-label="NovelOS 三层同心轨道叙事测绘图"
             onPointerDown={onCanvasPointerDown}
             onPointerMove={onCanvasPointerMove}
             onPointerUp={onCanvasPointerUp}
             onPointerCancel={onCanvasPointerUp}
           >
-            <defs>
-              <filter id="glow-cyan" x="-60%" y="-60%" width="220%" height="220%">
-                <feGaussianBlur stdDeviation="7" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-              <filter id="glow-soft" x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur stdDeviation="3.5" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
-
             <g transform={`translate(${camera.x}, ${camera.y}) scale(${camera.zoom})`}>
-              {/* Concentric Orbital Rings (Orbits 1, 2, 3) */}
-              {([1, 2, 3] as const).map((orbit) => (
-                <g key={orbit}>
-                  <circle cx={0} cy={0} r={ORBIT_RADII[orbit]} className="neural-orbit-ring" />
-                  <text
-                    x={0}
-                    y={-ORBIT_RADII[orbit] - 7}
-                    textAnchor="middle"
-                    className="neural-orbit-caption"
-                  >
-                    {ORBIT_META[orbit]}
-                  </text>
-                </g>
-              ))}
+              {/* Precision Axis Crosshair */}
+              <line
+                x1={-410}
+                y1={0}
+                x2={410}
+                y2={0}
+                stroke="var(--border-subtle)"
+                strokeWidth={0.75}
+              />
+              <line
+                x1={0}
+                y1={-410}
+                x2={0}
+                y2={410}
+                stroke="var(--border-subtle)"
+                strokeWidth={0.75}
+              />
 
-              {/* Edges: Orbit Guides + Real Relationships + Foreshadowing Links */}
-              {links.map((link) => {
-                const a = nodeMap.get(link.source);
-                const b = nodeMap.get(link.target);
+              {/* Concentric Orbital Rings with M/N Shown Counters */}
+              {([1, 2, 3] as const).map((orbit) => {
+                const shown = visibleNodes.filter((n) => n.orbit === orbit).length;
+                const total = orbitTotals[orbit].total;
+                return (
+                  <g key={orbit}>
+                    <circle cx={0} cy={0} r={ORBIT_RADII[orbit]} className="neural-orbit-ring" />
+                    <text
+                      x={0}
+                      y={-ORBIT_RADII[orbit] - 7}
+                      textAnchor="middle"
+                      className="neural-orbit-caption"
+                    >
+                      {`${ORBIT_META[orbit]}  [${shown}/${total}]`}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Edges */}
+              {visibleLinks.map((link) => {
+                const a = visibleNodeMap.get(link.source);
+                const b = visibleNodeMap.get(link.target);
                 if (!a || !b) return null;
-                const isDirect =
+                const isHighlighted =
                   focusId !== undefined &&
                   link.kind !== 'orbit' &&
-                  (link.source === focusId || link.target === focusId);
-                const isDimmed =
-                  focusId !== undefined &&
-                  !isDirect &&
-                  !(link.kind === 'orbit' && (link.source === focusId || link.target === focusId));
+                  connectedSet.has(link.source) &&
+                  connectedSet.has(link.target);
+                const isDimmed = focusId !== undefined && !isHighlighted;
                 return (
                   <line
                     key={link.id}
@@ -849,17 +1030,15 @@ export function SpatialHome({
                     y1={a.y}
                     x2={b.x}
                     y2={b.y}
-                    className={`neural-link is-${link.kind}${isDirect ? ' is-highlighted' : ''}${isDimmed ? ' is-dimmed' : ''}`}
+                    className={`neural-link is-${link.kind}${isHighlighted ? ' is-highlighted' : ''}${isDimmed ? ' is-dimmed' : ''}`}
                   />
                 );
               })}
 
-              {/* Circular Luminous Draggable Nodes */}
-              {nodes.map((node) => {
+              {/* Triple-Encoded Precision Nodes (Color + Shape + Label) */}
+              {visibleNodes.map((node) => {
                 const isSelected = node.id === selectedId;
                 const isDimmed = focusId !== undefined && !connectedSet.has(node.id);
-                const fill = statusFill(node.status, node.orbit);
-                const halo = statusHalo(node.status, isSelected);
                 return (
                   <g
                     key={node.id}
@@ -885,47 +1064,24 @@ export function SpatialHome({
                       }
                     }}
                   >
-                    {/* Outer slow-breathing luminous halo */}
-                    <circle
-                      r={node.radius + (isSelected ? 11 : node.orbit === 0 ? 12 : 6)}
-                      fill={halo}
-                      fillOpacity={isSelected ? 0.28 : node.orbit === 0 ? 0.2 : 0.1}
-                      className="neural-node-halo"
-                      filter={
-                        node.orbit === 0 || isSelected ? 'url(#glow-cyan)' : 'url(#glow-soft)'
-                      }
-                    />
-                    {/* Frosted glass ring */}
-                    <circle
-                      r={node.radius + 2.5}
-                      fill="rgba(255,255,255,0.06)"
-                      stroke={isSelected ? '#22D3EE' : 'rgba(255,255,255,0.16)'}
-                      strokeWidth={isSelected ? 1.8 : 1}
-                    />
-                    {/* Luminous core orb */}
-                    <circle
-                      r={node.radius}
-                      fill={fill}
-                      fillOpacity={
-                        node.orbit === 0
-                          ? 0.92
-                          : node.orbit === 1
-                            ? 0.85
-                            : node.orbit === 2
-                              ? 0.72
-                              : 0.58
-                      }
-                      stroke={isSelected ? '#FFFFFF' : 'rgba(255,255,255,0.28)'}
-                      strokeWidth={isSelected ? 1.5 : 0.8}
-                      className="neural-node-body"
-                      filter={node.orbit === 0 || isSelected ? 'url(#glow-cyan)' : undefined}
-                    />
-                    {/* Crisp label beneath orb */}
-                    <text y={node.radius + 17} className="neural-node-label">
+                    {renderNodeGeometry(node, isSelected)}
+                    {node.orbit === 0 && (
+                      <text
+                        y={4}
+                        textAnchor="middle"
+                        fontSize={10}
+                        fontWeight={600}
+                        fill="var(--action-primary-fg)"
+                        pointerEvents="none"
+                      >
+                        CORE
+                      </text>
+                    )}
+                    <text y={node.radius + 16} className="neural-node-label">
                       {node.label.length > 14 ? `${node.label.slice(0, 14)}…` : node.label}
                     </text>
                     {node.orbit <= 1 && (
-                      <text y={node.radius + 30} className="neural-node-sub">
+                      <text y={node.radius + 29} className="neural-node-sub">
                         {node.subtitle}
                       </text>
                     )}
@@ -935,13 +1091,13 @@ export function SpatialHome({
             </g>
           </svg>
 
-          {/* Right Frosted-Glass Node Inspector */}
+          {/* Right Swiss Node Inspector */}
           {selectedNode && (
             <aside className="neural-inspector" aria-label="节点详情面板">
               <div className="neural-inspector-head">
-                <div className="neural-inspector-title">
+                <div>
                   <span className="workbench-pill">
-                    {ORBIT_META[selectedNode.orbit].split('·')[0]?.trim()} ·{' '}
+                    {statusGlyph(selectedNode.status, selectedNode.orbit)}{' '}
                     {statusLabel(selectedNode.status)}
                   </span>
                   <h2>{selectedNode.label}</h2>
@@ -949,22 +1105,23 @@ export function SpatialHome({
                 </div>
                 <button
                   type="button"
-                  className="glass-btn"
+                  className="icon-btn"
+                  aria-label="关闭节点详情"
                   onClick={() => setSelectedId(undefined)}
                 >
-                  Esc
+                  <X size={15} strokeWidth={1.6} aria-hidden="true" />
                 </button>
               </div>
 
               <a className="neural-inspector-cta" href={selectedNode.href}>
-                <span>进入对应页面</span>
+                <span>打开对应工作区</span>
                 <span aria-hidden="true">→</span>
               </a>
 
               {selectedNode.notes && (
                 <div className="neural-inspector-section">
                   <h4>摘要</h4>
-                  <p className="spatial-notes">
+                  <p className="work-note" style={{ color: 'var(--ink-body)', margin: 0 }}>
                     {selectedNode.notes.slice(0, 260)}
                     {selectedNode.notes.length > 260 ? '…' : ''}
                   </p>
@@ -972,14 +1129,14 @@ export function SpatialHome({
               )}
 
               <div className="neural-inspector-section">
-                <h4>关联节点（{selectedLinks.length}）</h4>
+                <h4>直接关联（{selectedLinks.length}）</h4>
                 {selectedLinks.length === 0 ? (
                   <p className="work-note">当前节点暂无直接关系连线。</p>
                 ) : (
                   <ul className="neural-inspector-links">
                     {selectedLinks.map((link) => {
                       const otherId = link.source === selectedNode.id ? link.target : link.source;
-                      const other = nodeMap.get(otherId);
+                      const other = visibleNodeMap.get(otherId);
                       if (!other) return null;
                       return (
                         <li key={link.id}>
@@ -1002,85 +1159,39 @@ export function SpatialHome({
               </div>
             </aside>
           )}
-
-          {/* Floating Bottom-Left Status & Legend Pill */}
-          <div className="neural-hud-bottom-left" aria-hidden="true">
-            <div className="glass-pill">
-              <span className="neural-stat-mono">
-                {nodes.length} 节点 · {relationCount} 关联
-              </span>
-              <span className="glass-divider" />
-              <span className="neural-legend-item">
-                <span className="neural-legend-dot" style={{ background: '#22D3EE' }} />
-                <span>活动/选中</span>
-              </span>
-              <span className="neural-legend-item">
-                <span className="neural-legend-dot" style={{ background: '#FBBF24' }} />
-                <span>待审批</span>
-              </span>
-              <span className="neural-legend-item">
-                <span className="neural-legend-dot" style={{ background: '#F87171' }} />
-                <span>出错</span>
-              </span>
-              <span className="neural-stat-mono">拖拽节点 · 滚轮缩放 · 双击进入</span>
-            </div>
-          </div>
-
-          {/* Floating Bottom-Right Zoom Pill */}
-          <div className="neural-hud-bottom-right" role="group" aria-label="画布缩放控制">
-            <div className="glass-pill">
-              <button
-                type="button"
-                className="glass-btn"
-                aria-label="缩小"
-                onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.45, c.zoom / 1.15) }))}
-              >
-                −
-              </button>
-              <output className="neural-stat-mono" aria-live="off">
-                {Math.round(camera.zoom * 100)}%
-              </output>
-              <button
-                type="button"
-                className="glass-btn"
-                aria-label="放大"
-                onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.6, c.zoom * 1.15) }))}
-              >
-                +
-              </button>
-              <button
-                type="button"
-                className="glass-btn"
-                onClick={() => setCamera({ x: 0, y: 0, zoom: 1 })}
-              >
-                居中
-              </button>
-            </div>
-          </div>
         </div>
       ) : (
-        /* Accessible 2D Equivalent View (Grouped by the Exact 3 Orbits) */
+        /* Accessible 2D Equivalent View (Shares Selection, Filter Mode & Orbit Counters) */
         <div className="neural-list-view" aria-label="三层轨道 2D 等价列表">
           {([0, 1, 2, 3] as const).map((orbit) => {
-            const group = nodes.filter((n) => n.orbit === orbit);
+            const group = visibleNodes.filter((n) => n.orbit === orbit);
             if (!group.length) return null;
             return (
               <section key={orbit} className="neural-list-orbit">
-                <h3>{ORBIT_META[orbit]}</h3>
+                <div className="neural-list-orbit-head">
+                  <h3>{ORBIT_META[orbit]}</h3>
+                  <span className="neural-stat-mono">
+                    已展示 {group.length} / {orbitTotals[orbit].total}
+                  </span>
+                </div>
                 <div className="neural-list-grid">
                   {group.map((node) => (
-                    <a key={node.id} className="neural-list-item" href={node.href}>
+                    <a
+                      key={node.id}
+                      className={`neural-list-item${selectedId === node.id ? ' is-selected' : ''}`}
+                      href={node.href}
+                      onFocus={() => setSelectedId(node.id)}
+                    >
                       <span>
-                        <strong>{node.label}</strong>
-                        <small className="work-note" style={{ display: 'block' }}>
-                          {node.subtitle}
-                        </small>
+                        <strong style={{ display: 'block', fontSize: 13.5 }}>{node.label}</strong>
+                        <small className="work-note">{node.subtitle}</small>
                       </span>
                       <span
-                        className="neural-legend-dot"
-                        style={{ background: statusFill(node.status, node.orbit) }}
-                        title={statusLabel(node.status)}
-                      />
+                        className="workbench-pill"
+                        style={{ color: statusTone(node.status, node.orbit) }}
+                      >
+                        {statusGlyph(node.status, node.orbit)} {statusLabel(node.status)}
+                      </span>
                     </a>
                   ))}
                 </div>
@@ -1089,6 +1200,60 @@ export function SpatialHome({
           })}
         </div>
       )}
+
+      {/* Precision Footer Telemetry & Zoom Bar */}
+      <footer className="neural-footer-bar">
+        <div className="neural-legend-row">
+          <span className="neural-stat-mono">
+            {visibleNodes.length} 节点 · {relationCount} 关联
+          </span>
+          <span className="spatial-divider" aria-hidden="true" />
+          <span className="neural-legend-item" style={{ color: 'var(--accent)' }}>
+            ● 进行中
+          </span>
+          <span className="neural-legend-item" style={{ color: 'var(--status-pending)' }}>
+            ◆ 待审批
+          </span>
+          <span className="neural-legend-item" style={{ color: 'var(--status-error)' }}>
+            ▲ 冲突
+          </span>
+          <span className="neural-legend-item">○ 正常</span>
+          <span className="neural-stat-mono">L 切换 2D · 双击进入</span>
+        </div>
+
+        {layout === 'space' && (
+          <div className="spatial-toolbar-group" role="group" aria-label="画布缩放控制">
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="缩小"
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.45, c.zoom / 1.15) }))}
+            >
+              <Minus size={13} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+            <output className="neural-stat-mono" aria-live="off">
+              {Math.round(camera.zoom * 100)}%
+            </output>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="放大"
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.6, c.zoom * 1.15) }))}
+            >
+              <Plus size={13} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="重置视图"
+              title="居中重置 (0)"
+              onClick={() => setCamera({ x: 0, y: 0, zoom: 1 })}
+            >
+              <RotateCcw size={13} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </footer>
     </div>
   );
 }

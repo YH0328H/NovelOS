@@ -111,6 +111,144 @@ export function initializeForceNodes(
 }
 
 /**
+ * Computes k-hop semantic neighborhood (excluding radial orbit guide edges).
+ */
+export function collectNeighborhood(
+  focusId: string,
+  links: readonly ForceGraphLink[],
+  maxHops = 1,
+): Set<string> {
+  const visited = new Set<string>([focusId]);
+  let frontier = new Set<string>([focusId]);
+  const hops = Math.max(1, Math.min(3, Math.trunc(maxHops)));
+  for (let depth = 0; depth < hops; depth++) {
+    const next = new Set<string>();
+    for (const link of links) {
+      if (link.kind === 'orbit') continue;
+      if (frontier.has(link.source) && !visited.has(link.target)) {
+        visited.add(link.target);
+        next.add(link.target);
+      } else if (frontier.has(link.target) && !visited.has(link.source)) {
+        visited.add(link.source);
+        next.add(link.source);
+      }
+    }
+    if (next.size === 0) break;
+    frontier = next;
+  }
+  return visited;
+}
+
+/**
+ * Selects issue-focused subgraph: core + pending/error/active/foreshadowing nodes + 1-hop neighbors.
+ */
+export function selectIssueNodeIds(
+  nodes: readonly ForceGraphNode[],
+  links: readonly ForceGraphLink[],
+): Set<string> {
+  const seeds = new Set<string>(['core']);
+  for (const node of nodes) {
+    if (
+      node.status === 'pending_approval' ||
+      node.status === 'error' ||
+      node.status === 'active_task' ||
+      node.kind === 'foreshadowing'
+    ) {
+      seeds.add(node.id);
+    }
+  }
+  const visible = new Set<string>(seeds);
+  for (const link of links) {
+    if (link.kind === 'orbit') continue;
+    if (seeds.has(link.source)) visible.add(link.target);
+    if (seeds.has(link.target)) visible.add(link.source);
+  }
+  return visible;
+}
+
+/**
+ * Large-novel (200+ nodes) density governance: keeps total rendered nodes within `budget` (default 120)
+ * by preserving core + flagged nodes first and folding overflow default nodes into orbit/kind cluster nodes.
+ */
+export function clusterOverflowNodes(
+  inputs: readonly ForceGraphNodeInput[],
+  links: readonly ForceGraphLink[],
+  budget = 120,
+): { nodes: ForceGraphNodeInput[]; links: ForceGraphLink[]; clusteredCount: number } {
+  if (inputs.length <= budget) {
+    return { nodes: [...inputs], links: [...links], clusteredCount: 0 };
+  }
+
+  const priority: ForceGraphNodeInput[] = [];
+  const regular: ForceGraphNodeInput[] = [];
+  for (const node of inputs) {
+    if (
+      node.orbit === 0 ||
+      node.status === 'pending_approval' ||
+      node.status === 'error' ||
+      node.status === 'active_task'
+    ) {
+      priority.push(node);
+    } else {
+      regular.push(node);
+    }
+  }
+
+  const maxRegular = Math.max(0, budget - priority.length - 8);
+  const keptRegular = regular.slice(0, maxRegular);
+  const overflow = regular.slice(maxRegular);
+
+  const grouped = new Map<string, ForceGraphNodeInput[]>();
+  for (const item of overflow) {
+    const key = `${item.orbit}:${item.kind}`;
+    const list = grouped.get(key) ?? [];
+    list.push(item);
+    grouped.set(key, list);
+  }
+
+  const clusterNodes: ForceGraphNodeInput[] = [];
+  const remap = new Map<string, string>();
+  for (const [key, items] of grouped.entries()) {
+    const sample = items[0]!;
+    const clusterId = `cluster:${key}`;
+    for (const item of items) remap.set(item.id, clusterId);
+    clusterNodes.push({
+      id: clusterId,
+      label: `聚合组 (${items.length})`,
+      subtitle: `ORBIT 0${sample.orbit} · 已折叠 ${items.length} 项`,
+      orbit: sample.orbit,
+      kind: sample.kind,
+      status: 'default',
+      href: `#/${sample.route}`,
+      route: sample.route,
+      notes: items
+        .slice(0, 10)
+        .map((n) => n.label)
+        .join('、'),
+    });
+  }
+
+  const finalNodes = [...priority, ...keptRegular, ...clusterNodes];
+  const validIds = new Set(finalNodes.map((n) => n.id));
+  const dedupLinks = new Map<string, ForceGraphLink>();
+  for (const link of links) {
+    const source = remap.get(link.source) ?? link.source;
+    const target = remap.get(link.target) ?? link.target;
+    if (source === target || !validIds.has(source) || !validIds.has(target)) continue;
+    const dedupKey = `${link.kind}:${source}->${target}`;
+    if (!dedupLinks.has(dedupKey)) {
+      dedupLinks.set(dedupKey, { ...link, id: dedupKey, source, target });
+    }
+  }
+
+  return {
+    nodes: finalNodes,
+    links: [...dedupLinks.values()],
+    clusteredCount: overflow.length,
+  };
+}
+
+/**
  * Advances one frame of radial-orbit spring physics.
  * Returns total kinetic energy so callers can stop requestAnimationFrame when settled.
  */
