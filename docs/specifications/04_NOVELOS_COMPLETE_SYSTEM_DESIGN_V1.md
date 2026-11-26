@@ -106,7 +106,7 @@ Resource Optimization Engine 提出模型路由、检索复用、上下文裁剪
 
 Home、Projects、Creative Studio、Writing Studio、Story Studio、World Bible、Character Studio、Timeline、Research Center、Agent Center、Creative Advisor、Memory Center、Approval Center、Command Center、Configuration Center、Extension Center、Settings。
 
-Home 采用 Spatial Neural Interface，五个视觉分区用于发现和导航，不替代八大生态、七层架构、专业工作区或 Command Center。关系与状态来自授权后的业务数据，2D 保持同等导航和操作入口。见 [ADR-002](../architecture/decisions/ADR-002-SPATIAL-NEURAL-INTERFACE.md) 与 [布局规范](../design/NOVELOS_SPATIAL_INTERFACE_DESIGN_V1.md)。
+Home 采用 Spatial Neural Interface，用于发现和导航，不替代八大生态、七层架构、专业工作区或 Command Center。关系与状态来自授权后的业务数据，2D 保持同等导航和操作入口。见 [ADR-002](../architecture/decisions/ADR-002-SPATIAL-NEURAL-INTERFACE.md) 与 [统一设计规范](../design/NOVELOS_DESIGN_SYSTEM_AND_UX_SPEC.md)。
 
 ## 14. MVP 范围与演进
 

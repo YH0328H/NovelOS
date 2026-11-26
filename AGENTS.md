@@ -4,7 +4,7 @@ NovelOS 是以作者为中心的 AI 原生长篇小说创作工作台，坚持�
 
 ## 规范入口
 
-- 从[规范索引](docs/specifications/README.md)进入，按其顺序完整阅读与任务相关的规范，再核对相关 [ADR](docs/architecture/decisions/)、[当前验收报告](docs/reports/NOVELOS_PHASE_0_FINAL_READINESS_REPORT.md)、[工程规范](docs/development/ENGINEERING_STANDARDS.md)和模块文件。
+- 从[规范索引](docs/specifications/README.md)进入，按其顺序完整阅读与任务相关的规范，再核对相关 [ADR](docs/architecture/decisions/)、[统一设计规范](docs/design/NOVELOS_DESIGN_SYSTEM_AND_UX_SPEC.md)、[工程规范](docs/development/ENGINEERING_STANDARDS.md)和模块文件。
 - 开发任务可显式调用 `$novelos-development`，或明确要求读取[项目开发流程](.agents/skills/novelos-development/SKILL.md)。不依赖自动加载；调用不授予执行权限。
 
 ## 架构与目录

@@ -1,14 +1,17 @@
 # NovelOS
 
-面向长篇小说创作的 AI 原生创作生态。以作者为中心、作品为载体、知识为基础、智能为驱动、创作为核心，保留作者对正式设定和内容的最终决定权。
+面向长篇小说创作的 AI 原生本地桌面创作工作台。以作者为中心、作品为载体、知识为基础、智能为驱动、创作为核心，坚持本地优先、单用户优先与作者对正式设定和内容的最终决定权。
 
-**当前：Phase 0 启动准备，未通过最终验收。** 前端为 React Starter，后端为 FastAPI Starter。空间首页、数据库和桌面壳还没有实现，不要把静态首页文本当成后端运行状态。
+**当前基线：V1.0（`v1.0.0`）**——已完成 Tauri 2 桌面壳、19 页深空毛玻璃工作台与三层轨道力导向神经图、多作品/分支隔离、Creative Engine、8 类故事实体与研究证据库、CIE 四层上下文与视角隔离、Model Gateway（远程 + Ollama）、多专家 Agent 与工作流、Proposal 审批与 Project State Manager 正式提交、预算与 Command Center、本地分块备份恢复。
 
-## 从这里开始
+## 文档入口
 
-- [Windows 安装与启动指南](docs/development/SETUP_WINDOWS.md)、[开发和测试规范](docs/development/ENGINEERING_STANDARDS.md)
-- [工程准备验收报告](docs/reports/NOVELOS_PHASE_0_FINAL_READINESS_REPORT.md)、[文档总索引](docs/README.md)、[AGENTS.md](AGENTS.md)
+- [文档总索引](docs/README.md) · [核心规范索引](docs/specifications/README.md) · [统一视觉与交互设计规范](docs/design/NOVELOS_DESIGN_SYSTEM_AND_UX_SPEC.md)
+- [Windows 安装与启动指南](docs/development/SETUP_WINDOWS.md) · [工程开发与测试规范](docs/development/ENGINEERING_STANDARDS.md) · [AGENTS.md](AGENTS.md)
 
-主要技术基线：Windows 优先；Tauri 2 + React + TypeScript + Vite；npm 与 `package-lock.json`；Python 3.12+、uv、FastAPI、Pydantic v2；SQLite + FTS5、SQLAlchemy 2、Alembic 在 Phase 1 集成；REST/OpenAPI，长任务后续再接 SSE。Spatial Neural Interface 是首页入口，编辑、研究、审批等专业工作区仍独立可达。
+## 目录结构
 
-`apps/desktop` 为前端，`apps/backend` 为本地 API，`packages/shared-types` 预留跨应用契约。作品访问由后端校验 `project_id`；Agent 不写 Canon，正式写入经 Project State Manager，模型接入走 Model Gateway。设计变更依规范和已批准 ADR。
+- `apps/desktop`：React 19 + TypeScript + Vite + Tauri 2 桌面前端
+- `apps/backend`：Python 3.12+ / FastAPI / SQLAlchemy 2 / Alembic / SQLite + FTS5 本地后端与私有桌面管道
+- `packages/shared-types`：跨应用传输契约（OpenAPI 与桌面 RPC 类型）
+- `docs`：核心规范、ADR、统一设计规范与工程指南

@@ -18,4 +18,4 @@
 - 规范以 **04 → 05 → 01 → 06** 为优先级。[ADR](../architecture/decisions/) 仅在已批准范围内修订核心规范；候选决策及 02/03 中的建议不能覆盖规范，也不自动授权采用依赖。发现冲突先记录证据、影响和替代方案，暂停相关实现并交作者裁决。
 - 审批与正式写入：对照 04 §12、05 §2/§9、01 §6 和 06 Phase 2–4 / Phase 6，遵循 [ADR-001](../architecture/decisions/ADR-001-APPROVAL-AND-COMMIT-ORDER.md)。
 - 空间入口与渲染：01 §10 的专业工作区与 04 §13 的首页及页面目录互补；入口见 [ADR-002](../architecture/decisions/ADR-002-SPATIAL-NEURAL-INTERFACE.md)，混合渲染与候选库验证见 [ADR-003](../architecture/decisions/ADR-003-FRONTEND-RENDERING-ARCHITECTURE.md)。
-- 实施前核对[工程规范](../development/ENGINEERING_STANDARDS.md)、[当前验收报告](../reports/NOVELOS_PHASE_0_FINAL_READINESS_REPORT.md)、实际 Git 状态和相关模块。报告用于核实进度和证据，不替代作者授权。
+- 实施前核对[工程规范](../development/ENGINEERING_STANDARDS.md)、[统一设计规范](../design/NOVELOS_DESIGN_SYSTEM_AND_UX_SPEC.md)、实际 Git 状态和相关模块。
