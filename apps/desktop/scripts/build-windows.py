@@ -18,7 +18,17 @@ ROOT = DESKTOP.parents[1]
 BACKEND = ROOT / "apps/backend"
 TARGET = "x86_64-pc-windows-msvc"
 EPOCH = 1767225600
-PACKAGES = {"alembic", "mako", "markupsafe", "sqlalchemy", "typing-extensions"}
+PACKAGES = {
+    "alembic",
+    "annotated-types",
+    "mako",
+    "markupsafe",
+    "pydantic",
+    "pydantic-core",
+    "sqlalchemy",
+    "typing-extensions",
+    "typing-inspection",
+}
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
 RESOURCE_DIR = re.compile(r' +CreateDirectory "\$INSTDIR\\backend(?:\\[^"\r\n]+)?"')
 
