@@ -250,10 +250,10 @@ function RunRestrictions({
 }
 
 export const chapterAutonomyLabels = {
-  L1: 'L1 辅助 · 分析已保存正文',
-  L2: 'L2 协作 · 作者选计划',
-  L3: 'L3 自主 · 自动选计划',
-  L4: 'L4 托管 · 自动选计划，限流可重试一次',
+  L1: '仅分析 · 审阅已保存正文',
+  L2: '起草待审 · 作者选计划',
+  L3: '逐步确认 · 自动选计划',
+  L4: '托管起草 · 自动选计划（限流可重试）',
 } as const;
 
 function stateLabel(item: WorkflowSummary) {

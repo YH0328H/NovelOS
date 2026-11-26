@@ -25,47 +25,38 @@ export const navigation = [
 export type WorkspacePage = (typeof navigation)[number][0];
 
 export type NavigationGroup = {
-  id: 'overview' | 'works' | 'creation' | 'knowledge' | 'intelligence' | 'experience';
+  id: 'overview' | 'writing' | 'worldbuilding' | 'governance' | 'system';
   label: string;
-  accent?: 'works' | 'knowledge' | 'creation' | 'intelligence' | 'experience';
+  collapsible?: boolean;
   items: readonly WorkspacePage[];
 };
 
 export const navigationGroups: readonly NavigationGroup[] = [
   {
     id: 'overview',
-    label: '测绘入口',
-    items: ['overview'],
+    label: '总览',
+    items: ['overview', 'projects'],
   },
   {
-    id: 'works',
-    label: '作品域',
-    accent: 'works',
-    items: ['projects', 'world', 'characters', 'plot', 'timeline'],
+    id: 'writing',
+    label: '写作',
+    items: ['writing', 'studio', 'plot', 'timeline', 'outcomes'],
   },
   {
-    id: 'creation',
-    label: '创作域',
-    accent: 'creation',
-    items: ['studio', 'writing'],
+    id: 'worldbuilding',
+    label: '设定',
+    items: ['characters', 'world', 'research', 'memory'],
   },
   {
-    id: 'knowledge',
-    label: '知识域',
-    accent: 'knowledge',
-    items: ['research', 'extensions'],
+    id: 'governance',
+    label: '审批与 AI',
+    items: ['approvals', 'advisor', 'command', 'agents'],
   },
   {
-    id: 'intelligence',
-    label: '智能与治理',
-    accent: 'intelligence',
-    items: ['command', 'approvals', 'agents', 'advisor', 'memory'],
-  },
-  {
-    id: 'experience',
-    label: '经验与系统',
-    accent: 'experience',
-    items: ['style', 'outcomes', 'backups', 'settings'],
+    id: 'system',
+    label: '更多',
+    collapsible: true,
+    items: ['style', 'extensions', 'backups', 'settings'],
   },
 ] as const;
 
