@@ -14,7 +14,7 @@ Experience 层首页采用空间神经网络。NovelOS 核心中枢周围设作�
 
 ## 影响
 
-01/04 更新首页定位而不覆盖领域契约。实现以 [空间布局规范](../../design/NOVELOS_SPATIAL_INTERFACE_DESIGN_V1.md) 和 [交互规范](../../design/NOVELOS_SPATIAL_INTERACTION_SPEC_V1.md) 为依据；渲染选型见 [ADR-003](ADR-003-FRONTEND-RENDERING-ARCHITECTURE.md)。未来先验收静态结构及键盘路径，再按领域/API 就绪情况接入真实节点及事件。
+01/04 更新首页定位而不覆盖领域契约。实现以 [统一视觉与交互设计规范](../../design/NOVELOS_DESIGN_SYSTEM_AND_UX_SPEC.md) 为依据；渲染选型见 [ADR-003](ADR-003-FRONTEND-RENDERING-ARCHITECTURE.md)。未来先验收静态结构及键盘路径，再按领域/API 就绪情况接入真实节点及事件。
 
 ## 替代方案
 
