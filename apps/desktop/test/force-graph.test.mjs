@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   baseRadiusForOrbit,
+  collectNeighborhood,
   initializeForceNodes,
   ORBIT_RADII,
+  selectIssueNodeIds,
   stepForceSimulation,
 } from '../src/force-graph.ts';
 
@@ -113,4 +115,74 @@ test('spring physics settles to rest and keeps nodes near their target orbits', 
     Math.abs(r1 - ORBIT_RADII[1]) < 45,
     `expected c1 near orbit 1 (${ORBIT_RADII[1]}), got ${r1}`,
   );
+});
+
+test('collectNeighborhood respects k-hop radius and ignores orbit guide edges', () => {
+  const links = [
+    { id: 'o1', source: 'core', target: 'a', kind: 'orbit' },
+    { id: 'r1', source: 'a', target: 'b', kind: 'relation' },
+    { id: 'r2', source: 'b', target: 'c', kind: 'relation' },
+    { id: 'r3', source: 'c', target: 'd', kind: 'foreshadowing' },
+  ];
+  assert.deepEqual([...collectNeighborhood('a', links, 1)].sort(), ['a', 'b']);
+  assert.deepEqual([...collectNeighborhood('a', links, 2)].sort(), ['a', 'b', 'c']);
+  assert.deepEqual([...collectNeighborhood('a', links, 3)].sort(), ['a', 'b', 'c', 'd']);
+});
+
+test('selectIssueNodeIds retains core, flagged nodes, foreshadowing, and their 1-hop neighbors', () => {
+  const links = [
+    { id: 'o1', source: 'core', target: 'c1', kind: 'orbit' },
+    { id: 'o2', source: 'core', target: 'c2', kind: 'orbit' },
+    { id: 'r1', source: 'f1', target: 'c1', kind: 'foreshadowing' },
+  ];
+  const nodes = initializeForceNodes(
+    [
+      {
+        id: 'core',
+        label: '作品',
+        subtitle: '',
+        orbit: 0,
+        kind: 'core',
+        status: 'default',
+        href: '#/projects',
+        route: 'projects',
+      },
+      {
+        id: 'c1',
+        label: '关联人物',
+        subtitle: '',
+        orbit: 1,
+        kind: 'character',
+        status: 'default',
+        href: '#/characters',
+        route: 'characters',
+      },
+      {
+        id: 'c2',
+        label: '无关人物',
+        subtitle: '',
+        orbit: 1,
+        kind: 'character',
+        status: 'default',
+        href: '#/characters',
+        route: 'characters',
+      },
+      {
+        id: 'f1',
+        label: '未回收伏笔',
+        subtitle: '',
+        orbit: 3,
+        kind: 'foreshadowing',
+        status: 'default',
+        href: '#/plot',
+        route: 'plot',
+      },
+    ],
+    links,
+  );
+  const selected = selectIssueNodeIds(nodes, links);
+  assert.ok(selected.has('core'));
+  assert.ok(selected.has('f1'));
+  assert.ok(selected.has('c1'));
+  assert.equal(selected.has('c2'), false);
 });

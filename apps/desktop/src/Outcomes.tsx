@@ -23,6 +23,15 @@ import {
   exportStoryBible,
 } from './workspace-export';
 import { ManuscriptImport } from './ManuscriptImport';
+import {
+  buildEpub3Bytes,
+  buildStandardDocxBytes,
+  buildWebNovelTxtZip,
+  type PublishChapter,
+  type WebNovelValidation,
+} from './publishing-export';
+import { BookOpen, Download, FileOutput, Lock } from './ui/icons';
+import { fileStem } from './workspace-export';
 
 type Scope = Parameters<typeof exportAppliedCanon>[0];
 
@@ -42,6 +51,91 @@ export function Outcomes({
   const [includeToc, setIncludeToc] = useState(true);
   const [includeAppliedCanon, setIncludeAppliedCanon] = useState(true);
   const [includeVerifiedResearch, setIncludeVerifiedResearch] = useState(false);
+  const [shortWarnings, setShortWarnings] = useState<WebNovelValidation['shortChapters']>([]);
+  const [paperPreview, setPaperPreview] = useState<PublishChapter[]>();
+
+  async function collectPublishChapters(): Promise<PublishChapter[]> {
+    const listed = await workspace('story.listKind', {
+      ...scope,
+      kind: 'chapter',
+      after: null,
+    });
+    const ordered = [...listed.items].sort(
+      (a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER),
+    );
+    const chapters: PublishChapter[] = [];
+    for (const item of ordered) {
+      const rev = await workspace('story.manuscriptRead', {
+        ...scope,
+        id: item.id,
+        version: item.version,
+        revision: null,
+      });
+      chapters.push({
+        id: item.id,
+        order: item.order,
+        title: item.title,
+        content: rev.content,
+      });
+    }
+    return chapters;
+  }
+
+  function triggerBinaryDownload(filename: string, bytes: Uint8Array, mime: string) {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const url = URL.createObjectURL(new Blob([copy], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function exportPublishFormat(format: 'txt_zip' | 'docx' | 'epub' | 'preview') {
+    if (busy) return;
+    setBusy(true);
+    setStatus('');
+    setError('');
+    setShortWarnings([]);
+    try {
+      const chapters = await collectPublishChapters();
+      if (chapters.length === 0) {
+        setStatus('当前分支没有可导出的章节正文。');
+        return;
+      }
+      const stem = fileStem(title || 'NovelOS');
+      if (format === 'preview') {
+        setPaperPreview(chapters);
+        setStatus(`已载入 ${chapters.length} 章亮色纸面预览。`);
+      } else if (format === 'txt_zip') {
+        const { bytes, validation } = buildWebNovelTxtZip(title, chapters);
+        setShortWarnings(validation.shortChapters);
+        triggerBinaryDownload(`${stem}-网文分章TXT.zip`, bytes, 'application/zip');
+        setStatus(
+          `已生成网文分章 TXT 压缩包（共 ${validation.totalChapters} 章，${validation.totalChars} 字）。`,
+        );
+      } else if (format === 'docx') {
+        const bytes = buildStandardDocxBytes(title, chapters);
+        triggerBinaryDownload(
+          `${stem}-标准投稿.docx`,
+          bytes,
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        );
+        setStatus(`已生成标准投稿 DOCX（共 ${chapters.length} 章）。`);
+      } else {
+        const bytes = buildEpub3Bytes(title, chapters);
+        triggerBinaryDownload(`${stem}.epub`, bytes, 'application/epub+zip');
+        setStatus(`已生成标准 EPUB 3 电子书（共 ${chapters.length} 章）。`);
+      }
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
   const options = [
     ['正史正文', (archive = false) => exportAppliedCanon(scope, title, true, archive)],
     ['正式设定集', (archive = false) => exportAppliedCanon(scope, title, false, archive)],
@@ -70,14 +164,41 @@ export function Outcomes({
   }
 
   return (
-    <section aria-label="成果与导出" aria-busy={busy} className="story-history">
-      <h2>成果与导出</h2>
-      <section className="cie-manifest-summary" aria-label="整部作品合集导出">
-        <strong>整部作品合集导出</strong>
-        <p className="workbench-editor-footer">
-          按章节顺序合并导出整部作品 Markdown
-          或归档包，仅读取当前分支授权数据，不包含创作顾问私有内容。
-        </p>
+    <section
+      aria-label="成果与导出"
+      aria-busy={busy}
+      className="story-history"
+      style={{ display: 'grid', gap: 16 }}
+    >
+      <header
+        className="work-row"
+        style={{
+          justifyContent: 'space-between',
+          paddingBlockEnd: 10,
+          borderBlockEnd: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div className="work-row">
+          <FileOutput size={16} strokeWidth={1.6} aria-hidden="true" />
+          <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 600 }}>成果与导出</h2>
+        </div>
+        <span className="workbench-pill">
+          <Lock size={11} strokeWidth={1.7} aria-hidden="true" />
+          创作顾问私密对话永不参与导出
+        </span>
+      </header>
+      <section
+        className="cie-manifest-summary"
+        aria-label="整部作品合集导出"
+        style={{ display: 'grid', gap: 12 }}
+      >
+        <div>
+          <strong>整部作品合集导出</strong>
+          <p className="work-note" style={{ margin: '4px 0 0' }}>
+            按章节顺序合并导出整部作品 Markdown
+            或归档包（ZIP），仅读取当前分支授权数据，不包含创作顾问私有内容。
+          </p>
+        </div>
         <div className="work-row">
           <label>
             正文来源{' '}
@@ -121,6 +242,7 @@ export function Outcomes({
         <div className="work-row">
           <button
             type="button"
+            className="btn-primary"
             disabled={busy}
             onClick={() =>
               void download('整部作品合集', () =>
@@ -133,7 +255,8 @@ export function Outcomes({
               )
             }
           >
-            导出整书合集（Markdown）
+            <Download size={13} strokeWidth={1.6} aria-hidden="true" />
+            <span>导出整书合集（Markdown）</span>
           </button>
           <button
             type="button"
@@ -149,8 +272,95 @@ export function Outcomes({
               )
             }
           >
-            下载整书归档包（ZIP）
+            <Download size={13} strokeWidth={1.6} aria-hidden="true" />
+            <span>下载整书归档包（ZIP）</span>
           </button>
+        </div>
+
+        <div
+          style={{
+            paddingBlockStart: 10,
+            borderBlockStart: '1px solid var(--border-subtle)',
+            display: 'grid',
+            gap: 8,
+          }}
+        >
+          <span className="work-note">专业投稿与多平台发布格式（本地离线零重依赖生成）：</span>
+          <div className="work-row">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void exportPublishFormat('txt_zip')}
+            >
+              <Download size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>网文分章 TXT（ZIP）</span>
+            </button>
+            <button type="button" disabled={busy} onClick={() => void exportPublishFormat('docx')}>
+              <Download size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>标准投稿 DOCX</span>
+            </button>
+            <button type="button" disabled={busy} onClick={() => void exportPublishFormat('epub')}>
+              <Download size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>EPUB 3 电子书</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void exportPublishFormat('preview')}
+            >
+              <BookOpen size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>亮色纸面预览</span>
+            </button>
+          </div>
+          {shortWarnings.length > 0 && (
+            <div className="workbench-locate-banner" role="status">
+              <strong>网文字数提醒（{shortWarnings.length} 章低于 1000 字）</strong>
+              <ul className="work-list">
+                {shortWarnings.map((item) => (
+                  <li key={item.title}>
+                    {item.title} · 当前 {item.chars} 字
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {paperPreview && (
+            <section
+              className="prose-surface"
+              style={{
+                colorScheme: 'light',
+                background: '#faf8f3',
+                color: '#1f1e1a',
+                padding: '20px 26px',
+                borderRadius: 8,
+                border: '1px solid var(--border-control)',
+                maxBlockSize: 380,
+                overflowY: 'auto',
+              }}
+              aria-label="亮色纸面实时预览"
+            >
+              <div
+                className="work-row"
+                style={{ justifyContent: 'space-between', marginBlockEnd: 12 }}
+              >
+                <strong>{title} · 纸面校稿预览</strong>
+                <button type="button" onClick={() => setPaperPreview(undefined)}>
+                  收起预览
+                </button>
+              </div>
+              {paperPreview.map((ch) => (
+                <article key={ch.id} style={{ marginBlockEnd: 20 }}>
+                  <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>{ch.title}</h3>
+                  <p
+                    style={{ margin: 0, whiteSpace: 'pre-wrap', lineHeight: 1.85, fontSize: 14.5 }}
+                  >
+                    {ch.content.slice(0, 600)}
+                    {ch.content.length > 600 ? '……' : ''}
+                  </p>
+                </article>
+              ))}
+            </section>
+          )}
         </div>
       </section>
       <ManuscriptImport scope={scope} readOnly={readOnly} />

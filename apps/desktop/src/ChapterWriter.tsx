@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -32,6 +33,26 @@ import {
 } from './WorkflowRuns';
 import { exportChapterRevision } from './workspace-export';
 import { countManuscriptStats, diffManuscript, locateQuoteRange } from './writing-workbench';
+import { buildInlineDiffRows } from './approval-diff';
+import { isImeComposing } from './ui/commands';
+import {
+  extractContextEntities,
+  INLINE_AI_PRESETS,
+  mergeAiPatchIntoDraft,
+  type PatchMergeMode,
+} from './ui/editor-helpers';
+import { ManuscriptEditor, type ManuscriptEditorHandle } from './ui/ManuscriptEditor';
+import {
+  Check,
+  Download,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
+  Save,
+  Sparkles,
+  X,
+} from './ui/icons';
 
 type Receipt = Extract<DesktopOperations['story.writerPoll'][1], { status: 'ready' }>['preview'] & {
   jobId: string;
@@ -100,13 +121,28 @@ export function ChapterWriter({
   metaSlot?: ReactNode;
 }) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('context');
+  const [drawerOpen, setDrawerOpen] = useState(true);
   const [editorFont, setEditorFont] = useState<'sm' | 'md' | 'lg'>('md');
   const [editorSerif, setEditorSerif] = useState(false);
+  const [indentParagraph, setIndentParagraph] = useState(true);
+  const [measureIc, setMeasureIc] = useState<34 | 38 | 42>(38);
   const [focusMode, setFocusMode] = useState(false);
+  const [classicTextarea, setClassicTextarea] = useState(false);
+  const [inlineAiOpen, setInlineAiOpen] = useState(false);
+  const [inlinePrompt, setInlinePrompt] = useState('');
+  const [inlineBusy, setInlineBusy] = useState(false);
+  const [inlineError, setInlineError] = useState('');
+  const [inlinePatch, setInlinePatch] = useState<{
+    text: string;
+    jobId: string;
+    model: string;
+    selection: { from: number; to: number };
+  }>();
+  const inlineAbortRef = useRef<AbortController | null>(null);
   const [compiledContext, setCompiledContext] = useState<ChapterContext>();
   const [contextBusy, setContextBusy] = useState(false);
   const [contextError, setContextError] = useState('');
-  const manuscriptRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<ManuscriptEditorHandle>(null);
   const [located, setLocated] = useState<{
     quote: string;
     label: string;
@@ -651,6 +687,65 @@ export function ChapterWriter({
     };
   }, [projectId, branchId, id, version]);
 
+  useEffect(() => () => inlineAbortRef.current?.abort(), []);
+
+  async function requestInlinePatch(customPrompt?: string) {
+    const promptText = (customPrompt ?? inlinePrompt).trim();
+    if (readOnly || inlineAbortRef.current || !promptText) return;
+    const sel = editorRef.current?.getSelection() ?? { from: 0, to: 0, text: '' };
+    const scopedBrief = sel.text.trim()
+      ? `${promptText}\n\n【当前选中片段】\n${sel.text.slice(0, 1800)}`
+      : promptText;
+
+    const controller = new AbortController();
+    inlineAbortRef.current = controller;
+    setInlineBusy(true);
+    setInlineError('');
+    setInlinePatch(undefined);
+    try {
+      const source = blueprint
+        ? { blueprint: { id: blueprint.id, version: blueprint.version } }
+        : {};
+      const { jobId } = await workspace('story.writerStart', {
+        ...target,
+        ...source,
+        brief: scopedBrief,
+        taskStyle: taskStyle.trim(),
+      });
+      for (let attempt = 0; attempt < 150 && !controller.signal.aborted; attempt++) {
+        const reply = await workspace('story.writerPoll', { ...target, ...source, jobId });
+        if (controller.signal.aborted) return;
+        if (reply.status === 'ready') {
+          setInlinePatch({
+            text: reply.preview.text,
+            jobId,
+            model: reply.preview.trace.model,
+            selection: { from: sel.from, to: sel.to },
+          });
+          return;
+        }
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
+      }
+      if (!controller.signal.aborted) throw 'MODEL_UNAVAILABLE';
+    } catch (cause) {
+      if (!controller.signal.aborted) setInlineError(explain(cause));
+    } finally {
+      if (inlineAbortRef.current === controller) inlineAbortRef.current = null;
+      if (!controller.signal.aborted) setInlineBusy(false);
+    }
+  }
+
+  function applyInlinePatch(mode: PatchMergeMode) {
+    if (!inlinePatch || readOnly) return;
+    const next = mergeAiPatchIntoDraft(manuscript, inlinePatch.text, mode, inlinePatch.selection);
+    setManuscript(next);
+    setAdopted({ writerJobId: inlinePatch.jobId });
+    setInlinePatch(undefined);
+    setInlineAiOpen(false);
+    setInlinePrompt('');
+    editorRef.current?.focus();
+  }
+
   function locateQuote(quote: string, label: string, nextOccurrence?: number) {
     const occurrence = nextOccurrence ?? (located?.quote === quote ? located.occurrence + 1 : 0);
     const match = locateQuoteRange(manuscript, quote, occurrence);
@@ -659,22 +754,48 @@ export function ChapterWriter({
       return;
     }
     setLocated({ quote, label, occurrence: match.matchIndex, missing: false });
-    const textarea = manuscriptRef.current;
-    if (textarea) {
-      textarea.focus();
-      textarea.setSelectionRange(match.start, match.end);
-      const beforeLines = manuscript.slice(0, match.start).split(/\r?\n/).length;
-      const totalLines = Math.max(1, manuscript.split(/\r?\n/).length);
-      textarea.scrollTop = Math.max(0, ((beforeLines - 2) / totalLines) * textarea.scrollHeight);
-    }
+    editorRef.current?.selectRange(match.start, match.end);
   }
 
   function handleEditorKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (isImeComposing(event)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       void save();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j' && !readOnly) {
+      event.preventDefault();
+      setInlineAiOpen((v) => !v);
+    } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && inlinePatch) {
+      event.preventDefault();
+      const mode: PatchMergeMode =
+        inlinePatch.selection.to > inlinePatch.selection.from ? 'replace_selection' : 'append';
+      applyInlinePatch(mode);
+    } else if (event.key === 'F11') {
+      event.preventDefault();
+      setFocusMode((v) => !v);
+    } else if (event.key === 'Escape') {
+      if (inlinePatch) {
+        event.preventDefault();
+        setInlinePatch(undefined);
+      } else if (inlineAiOpen) {
+        event.preventDefault();
+        setInlineAiOpen(false);
+      } else if (focusMode) {
+        event.preventDefault();
+        setFocusMode(false);
+      }
     }
   }
+
+  const contextEntities = useMemo(() => extractContextEntities(compiledContext), [compiledContext]);
+  const patchDiffRows = useMemo(() => {
+    if (!inlinePatch) return [];
+    const baseText =
+      inlinePatch.selection.to > inlinePatch.selection.from
+        ? manuscript.slice(inlinePatch.selection.from, inlinePatch.selection.to)
+        : '';
+    return buildInlineDiffRows(baseText, inlinePatch.text);
+  }, [inlinePatch, manuscript]);
 
   const stats = countManuscriptStats(manuscript);
   const isDirty = saved !== undefined && saved.content !== manuscript;
@@ -689,7 +810,7 @@ export function ChapterWriter({
 
   return (
     <div
-      className={`workbench-main${focusMode ? ' is-focus-mode' : ''}`}
+      className={`workbench-main${focusMode ? ' is-focus-mode' : ''}${!drawerOpen ? ' is-drawer-closed' : ''}`}
       data-unsaved-work={isDirty || undefined}
       onKeyDown={handleEditorKeyDown}
     >
@@ -698,11 +819,7 @@ export function ChapterWriter({
           <div className="work-row">
             <h3>{title}</h3>
             <span className={isDirty ? 'workbench-pill warn' : 'workbench-pill ok'}>
-              {isDirty
-                ? '有未保存修改'
-                : saved?.revision
-                  ? `已保存 · 正文版本 ${saved.revision}`
-                  : '尚未保存'}
+              {isDirty ? '未保存修改' : saved?.revision ? `v${saved.revision} 已保存` : '尚未保存'}
             </span>
             <span className="workbench-pill">
               {stats.nonSpaceChars} 字 · {stats.paragraphs} 段
@@ -715,210 +832,414 @@ export function ChapterWriter({
                 aria-pressed={editorFont === 'sm'}
                 onClick={() => setEditorFont('sm')}
               >
-                小字
+                小
               </button>
               <button
                 type="button"
                 aria-pressed={editorFont === 'md'}
                 onClick={() => setEditorFont('md')}
               >
-                标准
+                标
               </button>
               <button
                 type="button"
                 aria-pressed={editorFont === 'lg'}
                 onClick={() => setEditorFont('lg')}
               >
-                大字
+                大
               </button>
+            </div>
+            <div className="spatial-segmented" role="group" aria-label="中文版心宽度">
+              {([34, 38, 42] as const).map((cols) => (
+                <button
+                  key={cols}
+                  type="button"
+                  aria-pressed={measureIc === cols}
+                  onClick={() => setMeasureIc(cols)}
+                  title={`每行约 ${cols} 汉字`}
+                >
+                  {cols}字
+                </button>
+              ))}
             </div>
             <button
               type="button"
               aria-pressed={editorSerif}
               onClick={() => setEditorSerif((v) => !v)}
-              title="切换无衬线 / 书卷衬线阅读字体"
+              title="切换无衬线 / 衬线正文"
             >
               {editorSerif ? '衬线' : '无衬线'}
             </button>
             <button
               type="button"
+              aria-pressed={indentParagraph}
+              onClick={() => setIndentParagraph((v) => !v)}
+              title="切换段落首行 2em 缩进"
+            >
+              缩进
+            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                aria-pressed={inlineAiOpen}
+                onClick={() => setInlineAiOpen((v) => !v)}
+                title="呼出内联 AI 补丁浮条 (Ctrl+J) — 补丁层与草稿/正史严格分离"
+              >
+                <Sparkles size={13} strokeWidth={1.6} aria-hidden="true" />
+                <span>AI 补丁</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-pressed={classicTextarea}
+              onClick={() => setClassicTextarea((v) => !v)}
+              title="切换 CodeMirror 6 增强编辑器 / 经典纯文本框回退模式"
+            >
+              {classicTextarea ? '经典框' : 'CM6'}
+            </button>
+            <button
+              type="button"
               aria-pressed={focusMode}
               onClick={() => setFocusMode((v) => !v)}
-              title="专注模式：隐藏右侧抽屉、居中沉浸写作"
+              title="专注模式 (F11 / Esc 退出)"
             >
-              {focusMode ? '退出专注' : '专注模式'}
+              {focusMode ? (
+                <Minimize2 size={13} strokeWidth={1.6} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={13} strokeWidth={1.6} aria-hidden="true" />
+              )}
+              <span>{focusMode ? '退出专注' : '专注'}</span>
             </button>
+            {!focusMode && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-pressed={drawerOpen}
+                aria-label={drawerOpen ? '收起右侧辅助抽屉' : '展开右侧辅助抽屉'}
+                title={drawerOpen ? '收起辅助抽屉' : '展开辅助抽屉'}
+                onClick={() => setDrawerOpen((v) => !v)}
+              >
+                {drawerOpen ? (
+                  <PanelRightClose size={15} strokeWidth={1.6} aria-hidden="true" />
+                ) : (
+                  <PanelRightOpen size={15} strokeWidth={1.6} aria-hidden="true" />
+                )}
+              </button>
+            )}
             {!readOnly && saved && (
-              <button type="button" disabled={saving || !isDirty} onClick={() => void save()}>
-                {saving ? '正在保存…' : '保存正文 (Ctrl+S)'}
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={saving || !isDirty}
+                onClick={() => void save()}
+              >
+                <Save size={13} strokeWidth={1.6} aria-hidden="true" />
+                <span>{saving ? '保存中…' : '保存 (Ctrl+S)'}</span>
               </button>
             )}
             {saved && saved.revision > 0 && (
               <button
                 type="button"
+                className="icon-btn"
                 disabled={!saved.content.trim()}
+                aria-label="导出已保存正文"
+                title="导出已保存正文"
                 onClick={() => downloadRevision(saved)}
               >
-                导出已保存正文
+                <Download size={14} strokeWidth={1.6} aria-hidden="true" />
               </button>
             )}
           </div>
         </header>
 
-        {metaSlot}
+        <div className="workbench-prose-stage prose-surface">
+          <div className="workbench-prose-column" style={{ ['--measure' as string]: measureIc }}>
+            {metaSlot}
 
-        {manuscriptError && <p role="alert">{manuscriptError}</p>}
-        {exportStatus && <p role="status">{exportStatus}</p>}
-        {!readOnly && adopted && (
-          <div className="work-row">
-            <span className="workbench-pill">
-              已关联{'workflowId' in adopted ? '工作流建议' : '模型建议'}
-            </span>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => {
-                setAdopted(undefined);
-                setManuscriptError('');
-              }}
-            >
-              解除建议关联
-            </button>
-          </div>
-        )}
-
-        {located && (
-          <div className="workbench-locate-banner" role="status">
-            <div className="work-row">
-              <strong>{located.label}</strong>
-              {locatedRange ? (
-                <span>
-                  已定位原文（第 {locatedRange.matchIndex + 1} / {locatedRange.occurrences} 处）
+            {manuscriptError && <p role="alert">{manuscriptError}</p>}
+            {exportStatus && <p role="status">{exportStatus}</p>}
+            {!readOnly && adopted && (
+              <div className="work-row">
+                <span className="workbench-pill">
+                  已关联{'workflowId' in adopted ? '工作流建议' : '模型建议'}
                 </span>
-              ) : (
-                <span>当前正文中未找到该原句（可能已修改）</span>
-              )}
-              {locatedRange && locatedRange.occurrences > 1 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    locateQuote(located.quote, located.label, locatedRange.matchIndex + 1)
-                  }
+                  disabled={saving}
+                  onClick={() => {
+                    setAdopted(undefined);
+                    setManuscriptError('');
+                  }}
                 >
-                  下一处
+                  解除建议关联
                 </button>
-              )}
-              <button type="button" onClick={() => setLocated(undefined)}>
-                清除定位
-              </button>
-            </div>
-            <p className="continuity-quote">
-              <mark>{located.quote}</mark>
-            </p>
-          </div>
-        )}
-
-        {saved ? (
-          <>
-            <label className="workbench-editor-field">
-              <span className="sr-only">章节正文草稿</span>
-              <textarea
-                ref={manuscriptRef}
-                className={`workbench-manuscript${editorFont !== 'md' ? ` font-${editorFont}` : ''}${editorSerif ? ' font-serif' : ''}`}
-                name="chapter-manuscript"
-                rows={18}
-                placeholder="在此撰写本章正文……支持 Ctrl+S 保存新版本。"
-                value={manuscript}
-                readOnly={readOnly || saving}
-                onChange={(event) => setManuscript(event.currentTarget.value)}
-              />
-            </label>
-            <div className="work-row workbench-editor-footer">
-              {saved.provenance && <small>最近生成来源：{saved.provenance.trace.model}</small>}
-              {saved.provenance?.taskStyle && (
-                <details>
-                  <summary>生成时的任务风格</summary>
-                  <p>{saved.provenance.taskStyle}</p>
-                </details>
-              )}
-            </div>
-            {saved.provenance && (
-              <ContextSources
-                key={`saved:${id}:${saved.revision}`}
-                manifest={saved.provenance.manifest}
-                sources={saved.provenance.sources}
-                scope={{ projectId, branchId, chapterId: id }}
-              />
+              </div>
             )}
-            {saved.revision > 1 && (
-              <details className="story-history">
-                <summary>历史版本对比与恢复（共 {saved.revision} 个版本）</summary>
+
+            {located && (
+              <div className="workbench-locate-banner" role="status">
                 <div className="work-row">
-                  <label>
-                    正文历史版本{' '}
-                    <input
-                      type="number"
-                      min={1}
-                      max={saved.revision - 1}
-                      value={previous}
-                      onChange={(event) => setPrevious(event.currentTarget.valueAsNumber)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={
-                      !Number.isInteger(previous) || previous < 1 || previous >= saved.revision
-                    }
-                    onClick={() => void loadHistory()}
-                  >
-                    载入历史对比
+                  <strong>{located.label}</strong>
+                  {locatedRange ? (
+                    <span>
+                      已定位原文（第 {locatedRange.matchIndex + 1} / {locatedRange.occurrences} 处）
+                    </span>
+                  ) : (
+                    <span>当前正文中未找到该原句（可能已修改）</span>
+                  )}
+                  {locatedRange && locatedRange.occurrences > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        locateQuote(located.quote, located.label, locatedRange.matchIndex + 1)
+                      }
+                    >
+                      下一处
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setLocated(undefined)}>
+                    清除定位
                   </button>
                 </div>
-                {history && (
-                  <div className="story-history">
-                    <ManuscriptDiff older={history} current={saved} />
-                    <div className="work-row">
+                <p className="continuity-quote">
+                  <mark>{located.quote}</mark>
+                </p>
+              </div>
+            )}
+
+            {!readOnly && inlineAiOpen && (
+              <section className="inline-ai-bar" aria-label="内联 AI 补丁指令">
+                <div className="work-row" style={{ justifyContent: 'space-between' }}>
+                  <div className="work-row">
+                    <Sparkles size={14} strokeWidth={1.6} aria-hidden="true" />
+                    <strong>内联 AI 补丁（Ctrl+J）</strong>
+                    <span className="work-note">
+                      结果仅进入虚线补丁预览，绝不自动覆盖草稿或正史
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="关闭内联 AI 浮条"
+                    onClick={() => setInlineAiOpen(false)}
+                  >
+                    <X size={14} strokeWidth={1.6} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="work-row">
+                  {INLINE_AI_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={inlineBusy}
+                      onClick={() => {
+                        setInlinePrompt(preset.instruction);
+                        void requestInlinePatch(preset.instruction);
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  className="work-row"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void requestInlinePatch();
+                  }}
+                >
+                  <input
+                    style={{ flex: '1 1 240px' }}
+                    disabled={inlineBusy}
+                    placeholder="输入自定义续写、润色或改写指令（若已选中片段则针对选区生成）……"
+                    value={inlinePrompt}
+                    onChange={(event) => setInlinePrompt(event.currentTarget.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={inlineBusy || !inlinePrompt.trim()}
+                  >
+                    {inlineBusy ? '生成补丁中…' : '生成补丁预览'}
+                  </button>
+                </form>
+                {inlineError && <p role="alert">{inlineError}</p>}
+              </section>
+            )}
+
+            {!readOnly && inlinePatch && (
+              <section className="ai-patch-layer" aria-label="AI 补丁预览层">
+                <div className="ai-patch-header">
+                  <div className="work-row">
+                    <span className="status-stamp stamp-active">┄ AI 补丁（未入草稿）</span>
+                    <span className="neural-stat-mono">{inlinePatch.model}</span>
+                  </div>
+                  <div className="work-row">
+                    {inlinePatch.selection.to > inlinePatch.selection.from && (
                       <button
                         type="button"
-                        disabled={!history.content.trim()}
-                        onClick={() => downloadRevision(history)}
+                        className="btn-primary"
+                        onClick={() => applyInlinePatch('replace_selection')}
                       >
-                        导出此历史版本
+                        <Check size={13} strokeWidth={1.7} aria-hidden="true" />
+                        <span>替换选区 (Ctrl+Enter)</span>
                       </button>
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          disabled={saving || manuscript === history.content}
-                          onClick={() => {
-                            if (
-                              manuscript !== saved.content &&
-                              !window.confirm('用所选历史版本替换尚未保存的正文？')
-                            )
-                              return;
-                            setManuscript(history.content);
-                            setAdopted(undefined);
-                          }}
-                        >
-                          将版本 {history.revision} 载入编辑器
-                        </button>
-                      )}
-                    </div>
-                    {history.provenance && (
-                      <ContextSources
-                        key={`history:${id}:${history.revision}`}
-                        manifest={history.provenance.manifest}
-                        sources={history.provenance.sources}
-                        scope={{ projectId, branchId, chapterId: id }}
-                      />
                     )}
+                    <button
+                      type="button"
+                      className={
+                        inlinePatch.selection.to > inlinePatch.selection.from
+                          ? undefined
+                          : 'btn-primary'
+                      }
+                      onClick={() => applyInlinePatch('append')}
+                    >
+                      <Check size={13} strokeWidth={1.7} aria-hidden="true" />
+                      <span>追加至草稿末尾</span>
+                    </button>
+                    <button type="button" onClick={() => applyInlinePatch('replace_all')}>
+                      整章替换草稿
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      onClick={() => setInlinePatch(undefined)}
+                    >
+                      丢弃 (Esc)
+                    </button>
                   </div>
-                )}
-              </details>
+                </div>
+                <div className="line-diff-table" role="region" aria-label="补丁字词预览">
+                  {patchDiffRows.map((row, idx) => (
+                    <div key={idx} className={`line-diff-row diff-${row.kind}`}>
+                      <span className="line-diff-num">{row.beforeLine ?? ''}</span>
+                      <span className="line-diff-num">{row.afterLine ?? ''}</span>
+                      <span className="line-diff-sign">
+                        {row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '}
+                      </span>
+                      <span className="line-diff-text">
+                        {row.segments
+                          ? row.segments.map((seg, sIdx) =>
+                              seg.kind === 'removed' ? (
+                                <del key={sIdx} className="diff-inline-del">
+                                  {seg.text}
+                                </del>
+                              ) : seg.kind === 'added' ? (
+                                <ins key={sIdx} className="diff-inline-ins">
+                                  {seg.text}
+                                </ins>
+                              ) : (
+                                <span key={sIdx}>{seg.text}</span>
+                              ),
+                            )
+                          : row.text || ' '}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
             )}
-          </>
-        ) : (
-          <p role="status">正在读取章节正文…</p>
-        )}
+
+            {saved ? (
+              <>
+                <ManuscriptEditor
+                  ref={editorRef}
+                  value={manuscript}
+                  readOnly={readOnly || saving}
+                  entities={contextEntities}
+                  fallbackTextarea={classicTextarea}
+                  className={`${editorFont !== 'md' ? `font-${editorFont}` : 'font-md'}${editorSerif ? ' font-serif' : ''}${indentParagraph ? ' has-indent' : ''}`}
+                  onChange={setManuscript}
+                  onTriggerInlineAi={readOnly ? undefined : () => setInlineAiOpen((v) => !v)}
+                />
+                <div className="work-row workbench-editor-footer">
+                  {saved.provenance && <small>最近生成来源：{saved.provenance.trace.model}</small>}
+                  {saved.provenance?.taskStyle && (
+                    <details>
+                      <summary>生成时的任务风格</summary>
+                      <p>{saved.provenance.taskStyle}</p>
+                    </details>
+                  )}
+                </div>
+                {saved.provenance && (
+                  <ContextSources
+                    key={`saved:${id}:${saved.revision}`}
+                    manifest={saved.provenance.manifest}
+                    sources={saved.provenance.sources}
+                    scope={{ projectId, branchId, chapterId: id }}
+                  />
+                )}
+                {saved.revision > 1 && (
+                  <details className="story-history">
+                    <summary>历史版本对比与恢复（共 {saved.revision} 个版本）</summary>
+                    <div className="work-row">
+                      <label>
+                        正文历史版本{' '}
+                        <input
+                          type="number"
+                          min={1}
+                          max={saved.revision - 1}
+                          value={previous}
+                          onChange={(event) => setPrevious(event.currentTarget.valueAsNumber)}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={
+                          !Number.isInteger(previous) || previous < 1 || previous >= saved.revision
+                        }
+                        onClick={() => void loadHistory()}
+                      >
+                        载入历史对比
+                      </button>
+                    </div>
+                    {history && (
+                      <div className="story-history">
+                        <ManuscriptDiff older={history} current={saved} />
+                        <div className="work-row">
+                          <button
+                            type="button"
+                            disabled={!history.content.trim()}
+                            onClick={() => downloadRevision(history)}
+                          >
+                            导出此历史版本
+                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              disabled={saving || manuscript === history.content}
+                              onClick={() => {
+                                if (
+                                  manuscript !== saved.content &&
+                                  !window.confirm('用所选历史版本替换尚未保存的正文？')
+                                )
+                                  return;
+                                setManuscript(history.content);
+                                setAdopted(undefined);
+                              }}
+                            >
+                              将版本 {history.revision} 载入编辑器
+                            </button>
+                          )}
+                        </div>
+                        {history.provenance && (
+                          <ContextSources
+                            key={`history:${id}:${history.revision}`}
+                            manifest={history.provenance.manifest}
+                            sources={history.provenance.sources}
+                            scope={{ projectId, branchId, chapterId: id }}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </details>
+                )}
+              </>
+            ) : (
+              <p role="status">正在读取章节正文…</p>
+            )}
+          </div>
+        </div>
       </section>
 
       <aside className="workbench-right" aria-label="章节上下文与辅助抽屉">

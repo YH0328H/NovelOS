@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopOperations } from '../../../packages/shared-types/desktop-workspace';
+import { Lock, MessageSquareLock, RotateCcw, Sparkles } from './ui/icons';
 import { explain, workspace } from './workspace-api';
 
 type Scope = Omit<DesktopOperations['advisor.start'][0], 'question'>;
@@ -41,64 +42,113 @@ export function CreativeAdvisor({ scope }: { scope: Scope }) {
   }
 
   return (
-    <section aria-label="创作顾问" aria-busy={busy}>
-      <h2>创作顾问</h2>
+    <section
+      aria-label="创作顾问"
+      aria-busy={busy}
+      className="advisor-private-shell"
+      style={{ display: 'grid', gap: 16 }}
+    >
+      <header
+        className="work-row"
+        style={{
+          justifyContent: 'space-between',
+          paddingBlockEnd: 12,
+          borderBlockEnd: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div className="work-row">
+          <MessageSquareLock size={16} strokeWidth={1.6} aria-hidden="true" />
+          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>创作顾问 · 私密隔间</h2>
+        </div>
+        <span className="workbench-pill">
+          <Lock size={11} strokeWidth={1.7} aria-hidden="true" />
+          隔离模式：永不写入正史、记忆、上下文或导出
+        </span>
+      </header>
+
       <form
-        className="story-history"
+        className="work-editor"
         onSubmit={(event) => {
           event.preventDefault();
           void consult();
         }}
       >
         <label>
-          咨询内容
+          <span>私密咨询内容（仅当前会话内存可见，关闭或清除即销毁）</span>
           <textarea
-            rows={8}
+            rows={7}
             required
             maxLength={10000}
             disabled={busy}
+            placeholder="例如：帮我推演主角在第 12 章背叛盟友后的三种叙事后果，以及如何避免人设崩塌……"
             value={question}
             onChange={(event) => setQuestion(event.currentTarget.value)}
           />
         </label>
-        <button disabled={busy || !question.trim()}>发起私密咨询</button>
+        <div className="work-row">
+          <button className="btn-primary" disabled={busy || !question.trim()}>
+            <Sparkles size={13} strokeWidth={1.6} aria-hidden="true" />
+            <span>{busy ? '顾问分析中…' : '发起私密咨询'}</span>
+          </button>
+          {(question || advice) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setQuestion('');
+                setAdvice(undefined);
+                setError('');
+              }}
+            >
+              <RotateCcw size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>清除本次会话</span>
+            </button>
+          )}
+        </div>
       </form>
-      {busy && <p role="status">顾问正在分析…</p>}
+
+      {busy && <p role="status">顾问正在私密隔间内分析…</p>}
       {error && <p role="alert">{error}</p>}
+
       {advice && (
-        <section aria-label="顾问回复" className="story-history">
-          <p>当前会话私密回复 · {advice.trace.model}</p>
-          <h3>顾问观点</h3>
-          <p>{advice.perspective}</p>
+        <section
+          aria-label="顾问回复"
+          className="story-history"
+          style={{ display: 'grid', gap: 14, background: 'var(--surface-panel)' }}
+        >
+          <div className="work-row" style={{ justifyContent: 'space-between' }}>
+            <span className="workbench-pill">私密回复 · 不会进入任何档案</span>
+            <span className="neural-stat-mono">{advice.trace.model}</span>
+          </div>
+
+          <div>
+            <h3 style={{ margin: '0 0 6px', fontSize: 13.5, fontWeight: 600 }}>核心观点</h3>
+            <p style={{ margin: 0, color: 'var(--ink-body)', whiteSpace: 'pre-wrap' }}>
+              {advice.perspective}
+            </p>
+          </div>
+
           {!!advice.alternatives.length && (
-            <>
-              <h3>可选方向</h3>
-              <ul>
+            <div>
+              <h3 style={{ margin: '0 0 6px', fontSize: 13.5, fontWeight: 600 }}>可选方向</h3>
+              <ul className="work-list">
                 {advice.alternatives.map((item, i) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
-            </>
+            </div>
           )}
+
           {!!advice.questions.length && (
-            <>
-              <h3>待考虑的问题</h3>
-              <ul>
+            <div>
+              <h3 style={{ margin: '0 0 6px', fontSize: 13.5, fontWeight: 600 }}>待思考的问题</h3>
+              <ul className="work-list">
                 {advice.questions.map((item, i) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
-            </>
+            </div>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setQuestion('');
-              setAdvice(undefined);
-            }}
-          >
-            清除咨询
-          </button>
         </section>
       )}
     </section>
