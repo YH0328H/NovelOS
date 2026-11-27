@@ -5,7 +5,7 @@ from pathlib import Path
 from subprocess import run
 from uuid import uuid4
 
-from novelos_api.connector_calls import CONNECTOR_CALLS_REVISION
+from novelos_api.creative_ecosystem import PHASE_D_REVISION
 from novelos_api.desktop_identity import DesktopSessions, Profile, _request
 from novelos_api.project_domain.recovery import DATABASE, backup, restore
 from novelos_api.workspace_upgrade import prepare_upgrade
@@ -25,7 +25,7 @@ def test_upgrade_prepares_new_directory_and_preserves_previous_schema(tmp_path: 
     for root, revision in (
         (live, "0003_ordinary_storage"),
         (recovered, "0003_ordinary_storage"),
-        (candidate, CONNECTOR_CALLS_REVISION),
+        (candidate, PHASE_D_REVISION),
     ):
         with closing(sqlite3.connect(root / DATABASE)) as db:
             assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (revision,)

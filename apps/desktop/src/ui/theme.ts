@@ -2,12 +2,13 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 export type ProseThemePreference = 'inherit' | 'light' | 'dark';
 
-export type SkinId = 'obsidian' | 'ivory' | 'swiss' | 'nordic' | 'amber';
+export type SkinId = 'origami-metal' | 'neon-flow' | 'editorial-cinema';
 
 export type SkinDefinition = {
   id: SkinId;
   name: string;
   subtitle: string;
+  tags: readonly string[];
   scheme: ResolvedTheme;
   swatches: {
     canvas: string;
@@ -19,63 +20,42 @@ export type SkinDefinition = {
 
 export const THEME_SKINS: readonly SkinDefinition[] = [
   {
-    id: 'obsidian',
-    name: 'Obsidian Studio',
-    subtitle: '深石墨精工 · 高反差暗色驾驶舱',
-    scheme: 'dark',
-    swatches: {
-      canvas: '#0C0D10',
-      panel: '#13151A',
-      accent: '#60A5FA',
-      ink: '#F3F4F6',
-    },
-  },
-  {
-    id: 'ivory',
-    name: 'Ivory Paper',
-    subtitle: '温润宣纸 · 文学书房日间首选',
+    id: 'origami-metal',
+    name: '折光 · 结构感',
+    subtitle: '折纸工业美学 · 折叠金属切面高光与硬朗几何秩序',
+    tags: ['折纸工业美学', '强结构节奏'],
     scheme: 'light',
     swatches: {
-      canvas: '#F3EFE6',
-      panel: '#FAF8F3',
-      accent: '#2B5B84',
-      ink: '#1F1E1A',
+      canvas: '#E7EAEE',
+      panel: '#F5F7FA',
+      accent: '#1E40AF',
+      ink: '#10141C',
     },
   },
   {
-    id: 'swiss',
-    name: 'Swiss Light',
-    subtitle: '极简瑞士白 · 极致锐利清爽',
+    id: 'neon-flow',
+    name: '流光 · 未来感',
+    subtitle: '60FPS 满帧动效 · 3D 霓虹流光与深空科技 HUD 界面',
+    tags: ['60FPS满帧动效', '3D霓虹流光'],
+    scheme: 'dark',
+    swatches: {
+      canvas: '#060812',
+      panel: '#0D1224',
+      accent: '#22D3EE',
+      ink: '#ECF6FF',
+    },
+  },
+  {
+    id: 'editorial-cinema',
+    name: '细腻 · 电影感',
+    subtitle: '人文杂志排版 · 暖纸胶片色调与克制电影叙事节奏',
+    tags: ['人文杂志排版', '克制电影叙事'],
     scheme: 'light',
     swatches: {
-      canvas: '#F5F6F8',
-      panel: '#FFFFFF',
-      accent: '#2563EB',
-      ink: '#111215',
-    },
-  },
-  {
-    id: 'nordic',
-    name: 'Nordic Slate',
-    subtitle: '北欧石板蓝 · 冷静深邃长篇测绘',
-    scheme: 'dark',
-    swatches: {
-      canvas: '#0F141C',
-      panel: '#151C26',
-      accent: '#38BDF8',
-      ink: '#E8EEF5',
-    },
-  },
-  {
-    id: 'amber',
-    name: 'Amber Ink',
-    subtitle: '暗夜暖墨 · 低蓝光长时间写作护眼',
-    scheme: 'dark',
-    swatches: {
-      canvas: '#14120F',
-      panel: '#1C1915',
-      accent: '#E2A856',
-      ink: '#EAE2D0',
+      canvas: '#F2EBE0',
+      panel: '#FAF5EC',
+      accent: '#9A4A2E',
+      ink: '#221C16',
     },
   },
 ] as const;
@@ -135,14 +115,23 @@ export function getSystemTheme(): ResolvedTheme {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+const LEGACY_SKIN_MAP: Record<string, SkinId> = {
+  obsidian: 'neon-flow',
+  nordic: 'neon-flow',
+  swiss: 'origami-metal',
+  ivory: 'editorial-cinema',
+  amber: 'editorial-cinema',
+};
+
 export function readStoredSkin(): SkinId {
   try {
     const stored = window.localStorage.getItem(SKIN_KEY);
     if (isSkinId(stored)) return stored;
+    if (stored && stored in LEGACY_SKIN_MAP) return LEGACY_SKIN_MAP[stored]!;
   } catch {
     // Ignore storage access errors.
   }
-  return getSystemTheme() === 'light' ? 'ivory' : 'obsidian';
+  return getSystemTheme() === 'light' ? 'editorial-cinema' : 'neon-flow';
 }
 
 export function applySkin(skinId: SkinId): void {
@@ -205,7 +194,7 @@ export function setThemePreference(pref: ThemePreference): void {
       }
     } else {
       window.localStorage.setItem(COLOR_SCHEME_KEY, pref);
-      const mappedSkin: SkinId = pref === 'light' ? 'ivory' : 'obsidian';
+      const mappedSkin: SkinId = pref === 'light' ? 'editorial-cinema' : 'neon-flow';
       window.localStorage.setItem(SKIN_KEY, mappedSkin);
       if (typeof document !== 'undefined') {
         document.documentElement.setAttribute('data-skin', mappedSkin);

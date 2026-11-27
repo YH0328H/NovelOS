@@ -10,8 +10,9 @@
 | 2 | [05 核心子系统详设](05_NOVELOS_CORE_SUBSYSTEM_DETAILED_DESIGN_V1.md) | 核心子系统设计：把 04 落到模块职责、数据契约、状态、接口与验收。 |
 | 3 | [01 工程实施总方案](01_NOVELOS_ENGINEERING_IMPLEMENTATION_PLAN_V1.md) | 工程实施方案：MVP 范围、技术基线、目录、实施路线与验收原则。 |
 | 4 | [06 开发任务书](06_NOVELOS_AI_CODING_AGENT_DEVELOPMENT_TASKBOOK_V1.md) | 阶段开发任务：按阶段实施、验收与交付；任务清单不代表当前授权或完成状态。 |
-| 5 | [02 工程与技术参考附录](02_NOVELOS_ENGINEERING_REFERENCE_APPENDIX_V1.md) | 技术参考资料：工程实践、技术候选与采用分级。 |
-| 6 | [03 前沿理论与技术资料索引](03_NOVELOS_FRONTIER_THEORY_AND_TECHNICAL_INDEX_V1.md) | 技术参考资料：研究主题、证据分级、技术雷达与研究转化。 |
+| 5 | [07 v2.0 重构开发任务书与过程参考](07_NOVELOS_V2_REBUILD_TASKBOOK_AND_DEV_GUIDE.md) | v2.0 四期重构蓝图（Phase A–D）：会话加固、多渠道缓存网关、流式长对话动态压缩、融合记忆/Lorebook/RAG、三主题美学与工程交付规范。 |
+| 6 | [02 工程与技术参考附录](02_NOVELOS_ENGINEERING_REFERENCE_APPENDIX_V1.md) | 技术参考资料：工程实践、技术候选与采用分级。 |
+| 7 | [03 前沿理论与技术资料索引](03_NOVELOS_FRONTIER_THEORY_AND_TECHNICAL_INDEX_V1.md) | 技术参考资料：研究主题、证据分级、技术雷达与研究转化。 |
 
 ## 规范效力与交叉引用
 

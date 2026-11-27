@@ -27,7 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings if settings is not None else Settings()
     application = FastAPI(
         title=f"{config.app_name} API",
-        version="1.1.0",
+        version="2.0.0",
         description="Backend API for the NovelOS creative ecosystem.",
         lifespan=lifespan,
     )

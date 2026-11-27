@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 const FRAME_LIMIT: u64 = 2 * 1024 * 1024;
 const UNAVAILABLE: &str = "IDENTITY_UNAVAILABLE";
@@ -130,6 +130,7 @@ impl Pipe {
         let input = child.stdin.take().expect("configured stdin pipe");
         let output = child.stdout.take().expect("configured stdout pipe");
         let (tx, replies) = mpsc::sync_channel(1);
+        let emitter = app.clone();
         std::thread::spawn(move || {
             let mut output = BufReader::new(output);
             loop {
@@ -142,9 +143,13 @@ impl Pipe {
                     }
                     _ => break,
                 }
-                let Ok(value) = serde_json::from_slice(&data) else {
+                let Ok(value) = serde_json::from_slice::<Value>(&data) else {
                     break;
                 };
+                if value.get("stream") == Some(&Value::Bool(true)) {
+                    let _ = emitter.emit("novelos://stream", value);
+                    continue;
+                }
                 if tx.send(value).is_err() {
                     break;
                 }
@@ -160,10 +165,12 @@ impl Pipe {
     }
 
     fn call(&mut self, message: Value) -> Result<Value, &'static str> {
-        let timeout = match message["request"]["op"].as_str() {
-            Some("backup.create" | "backup.restore" | "project.list") => 300,
-            Some("model.test") => 75,
-            _ => 8,
+        let timeout = match (message["op"].as_str(), message["request"]["op"].as_str()) {
+            (Some("begin"), _) => 30,
+            (_, Some("backup.create" | "backup.restore" | "project.list")) => 300,
+            (_, Some("model.test" | "model.fetchModels" | "model.channelTest")) => 75,
+            (_, Some("chat.send" | "chat.compact")) => 120,
+            _ => 15,
         };
         let input = self.input.as_mut().ok_or(UNAVAILABLE)?;
         let wire = format!("{message}\n");
@@ -233,16 +240,44 @@ impl Host {
             Some("FORBIDDEN") => "FORBIDDEN",
             Some("INVALID_REQUEST") => "INVALID_REQUEST",
             Some("STORAGE_UNAVAILABLE") => "STORAGE_UNAVAILABLE",
+            Some("CONNECTOR_UNAVAILABLE") => "CONNECTOR_UNAVAILABLE",
+            Some("CONNECTOR_TOOL_CHANGED") => "CONNECTOR_TOOL_CHANGED",
+            Some("CONNECTOR_ALREADY_SUBMITTED") => "CONNECTOR_ALREADY_SUBMITTED",
             Some("MODEL_BUSY") => "MODEL_BUSY",
             Some("MODEL_PREVIEW_CANCELLED") => "MODEL_PREVIEW_CANCELLED",
+            Some("MODEL_SHARED_BUDGET") => "MODEL_SHARED_BUDGET",
+            Some("WORKFLOW_CAPABILITY_RESTRICTED") => "WORKFLOW_CAPABILITY_RESTRICTED",
+            Some("AGENT_DEFINITION_CHANGED") => "AGENT_DEFINITION_CHANGED",
+            Some("MODEL_AUTHORIZATION_CHANGED") => "MODEL_AUTHORIZATION_CHANGED",
             Some("MODEL_UNAVAILABLE") => "MODEL_UNAVAILABLE",
             Some("MODEL_AUTH") => "MODEL_AUTH",
             Some("MODEL_RATE_LIMIT") => "MODEL_RATE_LIMIT",
+            Some("MODEL_OUTPUT_TRUNCATED") => "MODEL_OUTPUT_TRUNCATED",
+            Some("MODEL_INVALID_RESPONSE") => "MODEL_INVALID_RESPONSE",
+            Some("MODEL_EVIDENCE_MISMATCH") => "MODEL_EVIDENCE_MISMATCH",
             Some("MODEL_REMOTE_DISABLED") => "MODEL_REMOTE_DISABLED",
+            Some("MODEL_LOCAL_UNREACHABLE") => "MODEL_LOCAL_UNREACHABLE",
+            Some("MODEL_LOCAL_NOT_INSTALLED") => "MODEL_LOCAL_NOT_INSTALLED",
+            Some("MODEL_LOCAL_CONTEXT_REQUIRED") => "MODEL_LOCAL_CONTEXT_REQUIRED",
             Some("CONTINUITY_INPUT_LIMIT") => "CONTINUITY_INPUT_LIMIT",
             Some("WORKFLOW_QUALITY") => "WORKFLOW_QUALITY",
+            Some("WORKFLOW_SOURCE_CHANGED") => "WORKFLOW_SOURCE_CHANGED",
+            Some("WORKFLOW_CONTEXT_LIMIT") => "WORKFLOW_CONTEXT_LIMIT",
+            Some("KNOWLEDGE_PACK_NO_VERIFIED_SOURCES") => "KNOWLEDGE_PACK_NO_VERIFIED_SOURCES",
+            Some("WORKFLOW_KNOWLEDGE_PACK_EMPTY") => "WORKFLOW_KNOWLEDGE_PACK_EMPTY",
             _ => {
-                self.credentials.remove(window);
+                if let Some(removed) = self.credentials.remove(window) {
+                    let logout = json!({"window": window, "op": "logout", "credential": removed});
+                    let revoke_ok = self
+                        .pipe
+                        .as_mut()
+                        .and_then(|pipe| pipe.call(logout).ok())
+                        .is_some();
+                    if !revoke_ok {
+                        self.credentials.clear();
+                        self.pipe = None;
+                    }
+                }
                 "SESSION_REJECTED"
             }
         })

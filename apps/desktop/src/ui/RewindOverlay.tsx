@@ -114,9 +114,6 @@ export function RewindOverlay({
     if (!selected || restoring || readOnly || dirty || selected.version >= currentDraft.version) {
       return;
     }
-    if (!window.confirm(`以检查点 v${selected.version} 的内容创建新版本？历史版本将被完整保留。`)) {
-      return;
-    }
     setRestoring(true);
     setError('');
     try {

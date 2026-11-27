@@ -41,6 +41,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const isDesktopProd =
+      typeof window !== 'undefined' && '__TAURI__' in window && !import.meta.env.DEV;
+    if (isDesktopProd) {
+      setHealth('connected');
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 3000);
     let active = true;

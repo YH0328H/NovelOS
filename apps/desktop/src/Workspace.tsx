@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   Asset,
   Branch,
@@ -10,24 +10,8 @@ import type {
 import type { KernelHealth } from './App';
 import { approvedBrandLogo } from './brand-asset';
 import brandManifest from './brand-assets.json';
-import { Approvals } from './Approvals';
-import { AgentCenter } from './AgentCenter';
-import { Backups } from './Backups';
-import { BranchMedia } from './BranchMedia';
-import { CommandCenter, CommandOverview } from './CommandCenter';
 import { CommandPalette } from './CommandPalette';
-import { CreativeAdvisor } from './CreativeAdvisor';
-import { CreativeBlueprints } from './CreativeBlueprints';
-import { ExtensionCenter } from './ExtensionCenter';
-import { MemoryCenter, ProtectedVersions } from './MemoryCenter';
 import { BrandLedgerMark } from './NarrativeIcons';
-import { OnboardingGuide } from './OnboardingGuide';
-import { Outcomes } from './Outcomes';
-import { ResearchWorkspace } from './ResearchWorkspace';
-import { SettingsCenter } from './SettingsCenter';
-import { SpatialHome } from './SpatialHome';
-import { StoryWorkspace } from './StoryWorkspace';
-import { StyleLayerOverview, StyleProfile } from './StyleProfile';
 import { GO_SHORTCUTS, isEditableTarget, isImeComposing } from './ui/commands';
 import { GoalBar } from './ui/GoalBar';
 import {
@@ -44,6 +28,67 @@ import {
 import { RewindOverlay } from './ui/RewindOverlay';
 import { ShortcutCheatsheet } from './ui/ShortcutCheatsheet';
 import { SideChat } from './ui/SideChat';
+
+const Approvals = lazy(() => import('./Approvals').then((m) => ({ default: m.Approvals })));
+const AgentCenter = lazy(() => import('./AgentCenter').then((m) => ({ default: m.AgentCenter })));
+const Backups = lazy(() => import('./Backups').then((m) => ({ default: m.Backups })));
+const BranchMedia = lazy(() => import('./BranchMedia').then((m) => ({ default: m.BranchMedia })));
+const CommandCenter = lazy(() =>
+  import('./CommandCenter').then((m) => ({ default: m.CommandCenter })),
+);
+const CommandOverview = lazy(() =>
+  import('./CommandCenter').then((m) => ({ default: m.CommandOverview })),
+);
+const CreativeAdvisor = lazy(() =>
+  import('./CreativeAdvisor').then((m) => ({ default: m.CreativeAdvisor })),
+);
+const CreativeBlueprints = lazy(() =>
+  import('./CreativeBlueprints').then((m) => ({ default: m.CreativeBlueprints })),
+);
+const ExtensionCenter = lazy(() =>
+  import('./ExtensionCenter').then((m) => ({ default: m.ExtensionCenter })),
+);
+const MemoryCenter = lazy(() =>
+  import('./MemoryCenter').then((m) => ({ default: m.MemoryCenter })),
+);
+const ProtectedVersions = lazy(() =>
+  import('./MemoryCenter').then((m) => ({ default: m.ProtectedVersions })),
+);
+const OnboardingGuide = lazy(() =>
+  import('./OnboardingGuide').then((m) => ({ default: m.OnboardingGuide })),
+);
+const Outcomes = lazy(() => import('./Outcomes').then((m) => ({ default: m.Outcomes })));
+const ResearchWorkspace = lazy(() =>
+  import('./ResearchWorkspace').then((m) => ({ default: m.ResearchWorkspace })),
+);
+const SettingsCenter = lazy(() =>
+  import('./SettingsCenter').then((m) => ({ default: m.SettingsCenter })),
+);
+const SpatialHome = lazy(() => import('./SpatialHome').then((m) => ({ default: m.SpatialHome })));
+const StoryWorkspace = lazy(() =>
+  import('./StoryWorkspace').then((m) => ({ default: m.StoryWorkspace })),
+);
+const StyleLayerOverview = lazy(() =>
+  import('./StyleProfile').then((m) => ({ default: m.StyleLayerOverview })),
+);
+const StyleProfile = lazy(() =>
+  import('./StyleProfile').then((m) => ({ default: m.StyleProfile })),
+);
+const AgentChatWorkbench = lazy(() =>
+  import('./ui/AgentChatWorkbench').then((m) => ({ default: m.AgentChatWorkbench })),
+);
+const MemoryKnowledgeHub = lazy(() =>
+  import('./ui/MemoryKnowledgeHub').then((m) => ({ default: m.MemoryKnowledgeHub })),
+);
+const BraindumpBoard = lazy(() =>
+  import('./ui/BraindumpBoard').then((m) => ({ default: m.BraindumpBoard })),
+);
+const SwimlaneTimeline = lazy(() =>
+  import('./ui/SwimlaneTimeline').then((m) => ({ default: m.SwimlaneTimeline })),
+);
+const CoworkSkillHub = lazy(() =>
+  import('./ui/CoworkSkillHub').then((m) => ({ default: m.CoworkSkillHub })),
+);
 import {
   applySkin,
   COCKPIT_MODES,
@@ -101,7 +146,8 @@ export function Workspace({
   // Cockpit Chrome State
   const [logoFailed, setLogoFailed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [systemExpanded, setSystemExpanded] = useState(false);
+  const [systemExpanded, setSystemExpanded] = useState(true);
+  const [agentView, setAgentView] = useState<'chat' | 'batch'>('chat');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sideChatOpen, setSideChatOpen] = useState(false);
@@ -822,661 +868,748 @@ export function Workspace({
               onOpenSideChat={() => setSideChatOpen(true)}
             />
 
-            {active && page === 'backups' && (
-              <div className="workspace-body-stack">
-                <Backups
-                  canRestore={!project}
-                  onRestore={() => {
-                    retries.current.clear();
-                    setActive(false);
-                    setProjects([]);
-                    setNotice('已切换到恢复后的作品库。请重新连接作者会话。');
-                  }}
-                />
-              </div>
-            )}
-
-            {active && page === 'settings' && (
-              <div className="workspace-body-stack">
-                <SettingsCenter
-                  projectId={project?.id}
-                  projectName={project?.name}
-                  archived={archived}
-                  skin={skin}
-                  onSelectSkin={handleSelectSkin}
-                  onRestore={() => {
-                    retries.current.clear();
-                    setActive(false);
-                    setProjects([]);
-                    setNotice('已切换到恢复后的作品库。请重新连接作者会话。');
-                  }}
-                />
-              </div>
-            )}
-
-            {active && page === 'command' && (
-              <div className="workspace-body-stack" style={{ paddingBlockEnd: 0 }}>
-                <CommandOverview
-                  busy={busy}
-                  onOpen={(projectId, branchId, approvals) => {
-                    const item = projects.find((candidate) => candidate.id === projectId);
-                    if (!item || !allowLeave()) return;
-                    void run(async () => {
-                      if (project?.id !== projectId || branch?.id !== branchId)
-                        await enter(item, branchId);
-                      if (approvals) window.location.hash = '#/approvals';
-                      else
-                        requestAnimationFrame(() =>
-                          document
-                            .getElementById('branch-command')
-                            ?.scrollIntoView({ block: 'start' }),
-                        );
-                    });
-                  }}
-                />
-              </div>
-            )}
-
-            <div
-              className="workspace-body-stack"
-              hidden={!visible || page === 'backups' || page === 'settings'}
+            <Suspense
+              fallback={
+                <div className="muted" style={{ padding: 24 }}>
+                  正在加载工作区模块…
+                </div>
+              }
             >
-              {!active ? (
-                <section className="glass-surface-card" style={{ display: 'grid', gap: 12 }}>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>建立本地作者会话</h2>
-                  <p className="work-note" style={{ margin: 0 }}>
-                    NovelOS 采用本地私有桌面通道保护作品隔离与审批主权，点击下方按钮即可连接本地库。
-                  </p>
-                  <div className="work-row">
+              {active && page === 'backups' && (
+                <div className="workspace-body-stack">
+                  <Backups
+                    canRestore={!project}
+                    onRestore={() => {
+                      retries.current.clear();
+                      setActive(false);
+                      setProjects([]);
+                      setNotice('已切换到恢复后的作品库。请重新连接作者会话。');
+                    }}
+                  />
+                </div>
+              )}
+
+              {page === 'settings' && (
+                <div className="workspace-body-stack">
+                  <SettingsCenter
+                    projectId={active ? project?.id : undefined}
+                    projectName={active ? project?.name : undefined}
+                    archived={archived}
+                    skin={skin}
+                    onSelectSkin={handleSelectSkin}
+                    onRestore={() => {
+                      retries.current.clear();
+                      setActive(false);
+                      setProjects([]);
+                      setNotice('已切换到恢复后的作品库。请重新连接作者会话。');
+                    }}
+                  />
+                </div>
+              )}
+
+              {active && page === 'command' && (
+                <div className="workspace-body-stack" style={{ paddingBlockEnd: 0 }}>
+                  <CommandOverview
+                    busy={busy}
+                    onOpen={(projectId, branchId, approvals) => {
+                      const item = projects.find((candidate) => candidate.id === projectId);
+                      if (!item || !allowLeave()) return;
+                      void run(async () => {
+                        if (project?.id !== projectId || branch?.id !== branchId)
+                          await enter(item, branchId);
+                        if (approvals) window.location.hash = '#/approvals';
+                        else
+                          requestAnimationFrame(() =>
+                            document
+                              .getElementById('branch-command')
+                              ?.scrollIntoView({ block: 'start' }),
+                          );
+                      });
+                    }}
+                  />
+                </div>
+              )}
+
+              {page === 'agents' && (
+                <div className="workspace-body-stack">
+                  <div className="spatial-segmented" role="tablist" aria-label="Agent 工作台模式">
                     <button
                       type="button"
-                      className="btn-primary"
-                      disabled={busy}
-                      onClick={() => void run(connect)}
+                      role="tab"
+                      aria-selected={agentView === 'chat'}
+                      aria-pressed={agentView === 'chat'}
+                      onClick={() => setAgentView('chat')}
                     >
-                      {busy ? '连接中…' : '连接作者会话'}
+                      多轮长对话 &amp; 并行线程
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={agentView === 'batch'}
+                      aria-pressed={agentView === 'batch'}
+                      onClick={() => setAgentView('batch')}
+                    >
+                      结构化专家工作流
                     </button>
                   </div>
-                </section>
-              ) : !project ? (
-                <section className="glass-surface-card" aria-label="选择或创建作品">
-                  <div className="work-row" style={{ marginBlockEnd: 12 }}>
-                    <h2 style={{ margin: 0, fontSize: 16 }}>
-                      {page === 'projects'
-                        ? '作品库'
-                        : `进入「${navigationLabel(page)}」前，请先选择或创建作品`}
-                    </h2>
-                  </div>
-                  <NameForm
-                    label="新作品名称"
-                    button="创建作品"
-                    disabled={canWrite}
-                    onSave={(name) =>
-                      run(async () => {
-                        const receipt = await mutate(['project.create', name], (commandId) =>
-                          workspace('project.create', { commandId, name }),
-                        );
-                        const list = await workspace('project.list', {});
-                        setProjects(list);
-                        const created = list.find((item) => item.id === receipt.project_id);
-                        if (created) await enter(created);
-                      })
-                    }
-                  />
-                  {projects.length === 0 && active && !busy && (
-                    <OnboardingGuide hasProject={false} projectSelected={false} />
+                  {agentView === 'chat' ? (
+                    <AgentChatWorkbench
+                      scope={active ? scope : undefined}
+                      scopeLabel={scopeLabel}
+                      readOnly={archived || !active}
+                    />
+                  ) : active && scope ? (
+                    <AgentCenter
+                      key={workflowId ?? 'agents'}
+                      {...scope}
+                      readOnly={archived}
+                      workflowId={workflowId}
+                    />
+                  ) : (
+                    <p className="work-note">请先连接作者会话并选择作品与分支。</p>
                   )}
-                  <ul className="work-list" style={{ marginBlockStart: 12 }}>
-                    {projects.map((item) => (
-                      <li key={item.id} style={{ justifyContent: 'space-between' }}>
-                        <div className="work-row">
-                          <strong>{item.name}</strong>
-                          <span className="workbench-pill">元数据 v{item.version}</span>
-                          {item.archived && <span className="workbench-pill warn">已归档</span>}
-                        </div>
-                        <button
-                          className="btn-primary"
-                          disabled={canWrite}
-                          onClick={() => void run(() => enter(item))}
-                        >
-                          打开作品
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : (
-                <>
-                  {/* Only show Project/Branch management & sub-tabs inside the Projects Library page */}
-                  {page === 'projects' && (
-                    <section
-                      className="glass-surface-card"
-                      style={{ display: 'grid', gap: 12 }}
-                      aria-label="作品与分支管理"
-                    >
-                      <div className="work-row" style={{ justifyContent: 'space-between' }}>
-                        <div className="work-row">
-                          <h2 style={{ margin: 0, fontSize: 16 }}>{project.name}</h2>
-                          {branch && <span className="workbench-pill">分支：{branch.name}</span>}
-                          {archived && <span className="workbench-pill warn">已归档 · 只读</span>}
-                        </div>
-                        <div className="work-row">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              if (allowLeave()) {
-                                setProject(undefined);
-                                setBranch(undefined);
-                                setContent('');
-                                setDraft({ version: 0, content: '' });
-                              }
-                            }}
-                          >
-                            全部作品列表
-                          </button>
-                          <button type="button" onClick={() => setRewindOpen(true)}>
-                            <Clock size={13} strokeWidth={1.6} aria-hidden="true" />
-                            <span>Rewind 时间旅行</span>
-                          </button>
-                        </div>
-                      </div>
+                </div>
+              )}
 
-                      <details
-                        className="workspace-manage-details"
-                        style={{ marginInlineStart: 0 }}
+              <div
+                className="workspace-body-stack"
+                hidden={!visible || page === 'backups' || page === 'settings' || page === 'agents'}
+              >
+                {!active ? (
+                  <section className="glass-surface-card" style={{ display: 'grid', gap: 12 }}>
+                    <h2 style={{ margin: 0, fontSize: 16 }}>建立本地作者会话</h2>
+                    <p className="work-note" style={{ margin: 0 }}>
+                      NovelOS
+                      采用本地私有桌面通道保护作品隔离与审批主权，点击下方按钮即可连接本地库。
+                    </p>
+                    <div className="work-row">
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={busy}
+                        onClick={() => void run(connect)}
                       >
-                        <summary>重命名、创建分支与归档设置</summary>
-                        <div className="workspace-manage-body">
+                        {busy ? '连接中…' : '连接作者会话'}
+                      </button>
+                    </div>
+                  </section>
+                ) : !project ? (
+                  <section className="glass-surface-card" aria-label="选择或创建作品">
+                    <div className="work-row" style={{ marginBlockEnd: 12 }}>
+                      <h2 style={{ margin: 0, fontSize: 16 }}>
+                        {page === 'projects'
+                          ? '作品库'
+                          : `进入「${navigationLabel(page)}」前，请先选择或创建作品`}
+                      </h2>
+                    </div>
+                    <NameForm
+                      label="新作品名称"
+                      button="创建作品"
+                      disabled={canWrite}
+                      onSave={(name) =>
+                        run(async () => {
+                          const receipt = await mutate(['project.create', name], (commandId) =>
+                            workspace('project.create', { commandId, name }),
+                          );
+                          const list = await workspace('project.list', {});
+                          setProjects(list);
+                          const created = list.find((item) => item.id === receipt.project_id);
+                          if (created) await enter(created);
+                        })
+                      }
+                    />
+                    {projects.length === 0 && active && !busy && (
+                      <OnboardingGuide hasProject={false} projectSelected={false} />
+                    )}
+                    <ul className="work-list" style={{ marginBlockStart: 12 }}>
+                      {projects.map((item) => (
+                        <li key={item.id} style={{ justifyContent: 'space-between' }}>
+                          <div className="work-row">
+                            <strong>{item.name}</strong>
+                            <span className="workbench-pill">元数据 v{item.version}</span>
+                            {item.archived && <span className="workbench-pill warn">已归档</span>}
+                          </div>
                           <button
-                            disabled={canWrite || dirty}
-                            onClick={() => {
-                              const op = archived ? 'project.unarchive' : 'project.archive';
-                              if (
-                                !window.confirm(
-                                  archived
-                                    ? '恢复此作品的编辑权限？'
-                                    : '归档此作品？所有分支将变为只读。',
-                                )
-                              )
-                                return;
-                              void run(async () => {
-                                const args = {
-                                  projectId: project.id,
-                                  expected: project.version,
-                                  confirmed: true as const,
-                                };
-                                await mutate([op, args], (commandId) =>
-                                  workspace(op, { ...args, commandId }),
-                                );
-                                const list = await workspace('project.list', {});
-                                const current = list.find((item) => item.id === project.id);
-                                setProjects(list);
-                                if (current) setProject(current);
-                              });
-                            }}
+                            className="btn-primary"
+                            disabled={canWrite}
+                            onClick={() => void run(() => enter(item))}
                           >
-                            {archived ? '恢复作品编辑' : '归档作品'}
+                            打开作品
                           </button>
-                          <NameForm
-                            key={project.id}
-                            label="作品名称"
-                            button="更新作品名称"
-                            initial={project.name}
-                            disabled={canWrite || archived}
-                            onSave={(name) =>
-                              run(async () => {
-                                const args = {
-                                  projectId: project.id,
-                                  expected: project.version,
-                                  name,
-                                };
-                                await mutate(['project.rename', args], (commandId) =>
-                                  workspace('project.rename', { ...args, commandId }),
-                                );
-                                const list = await workspace('project.list', {});
-                                setProjects(list);
-                                setProject(list.find((item) => item.id === project.id) ?? project);
-                              })
-                            }
-                          />
-                          <NameForm
-                            label="新分支名称"
-                            button="创建空分支"
-                            disabled={canWrite || archived}
-                            onSave={(name) =>
-                              run(async () => {
-                                const args = {
-                                  projectId: project.id,
-                                  expected: project.version,
-                                  name,
-                                };
-                                await mutate(['branch.create', args], (commandId) =>
-                                  workspace('branch.create', { ...args, commandId }),
-                                );
-                                setBranches(
-                                  await workspace('branch.list', { projectId: project.id }),
-                                );
-                              })
-                            }
-                          />
-                          {branch && (
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : (
+                  <>
+                    {/* Only show Project/Branch management & sub-tabs inside the Projects Library page */}
+                    {page === 'projects' && (
+                      <section
+                        className="glass-surface-card"
+                        style={{ display: 'grid', gap: 12 }}
+                        aria-label="作品与分支管理"
+                      >
+                        <div className="work-row" style={{ justifyContent: 'space-between' }}>
+                          <div className="work-row">
+                            <h2 style={{ margin: 0, fontSize: 16 }}>{project.name}</h2>
+                            {branch && <span className="workbench-pill">分支：{branch.name}</span>}
+                            {archived && <span className="workbench-pill warn">已归档 · 只读</span>}
+                          </div>
+                          <div className="work-row">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                if (allowLeave()) {
+                                  setProject(undefined);
+                                  setBranch(undefined);
+                                  setContent('');
+                                  setDraft({ version: 0, content: '' });
+                                }
+                              }}
+                            >
+                              全部作品列表
+                            </button>
+                            <button type="button" onClick={() => setRewindOpen(true)}>
+                              <Clock size={13} strokeWidth={1.6} aria-hidden="true" />
+                              <span>Rewind 时间旅行</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <details
+                          className="workspace-manage-details"
+                          style={{ marginInlineStart: 0 }}
+                        >
+                          <summary>重命名、创建分支与归档设置</summary>
+                          <div className="workspace-manage-body">
+                            <button
+                              disabled={canWrite || dirty}
+                              onClick={() => {
+                                const op = archived ? 'project.unarchive' : 'project.archive';
+                                if (
+                                  !window.confirm(
+                                    archived
+                                      ? '恢复此作品的编辑权限？'
+                                      : '归档此作品？所有分支将变为只读。',
+                                  )
+                                )
+                                  return;
+                                void run(async () => {
+                                  const args = {
+                                    projectId: project.id,
+                                    expected: project.version,
+                                    confirmed: true as const,
+                                  };
+                                  await mutate([op, args], (commandId) =>
+                                    workspace(op, { ...args, commandId }),
+                                  );
+                                  const list = await workspace('project.list', {});
+                                  const current = list.find((item) => item.id === project.id);
+                                  setProjects(list);
+                                  if (current) setProject(current);
+                                });
+                              }}
+                            >
+                              {archived ? '恢复作品编辑' : '归档作品'}
+                            </button>
                             <NameForm
-                              key={branch.id}
-                              label="分支名称"
-                              button="更新分支名称"
-                              initial={branch.name}
+                              key={project.id}
+                              label="作品名称"
+                              button="更新作品名称"
+                              initial={project.name}
                               disabled={canWrite || archived}
                               onSave={(name) =>
                                 run(async () => {
                                   const args = {
                                     projectId: project.id,
-                                    branchId: branch.id,
-                                    expected: branch.version,
+                                    expected: project.version,
                                     name,
                                   };
-                                  await mutate(['branch.rename', args], (commandId) =>
-                                    workspace('branch.rename', { ...args, commandId }),
+                                  await mutate(['project.rename', args], (commandId) =>
+                                    workspace('project.rename', { ...args, commandId }),
                                   );
-                                  const items = await workspace('branch.list', {
-                                    projectId: project.id,
-                                  });
-                                  setBranches(items);
-                                  setBranch(items.find((item) => item.id === branch.id) ?? branch);
+                                  const list = await workspace('project.list', {});
+                                  setProjects(list);
+                                  setProject(
+                                    list.find((item) => item.id === project.id) ?? project,
+                                  );
                                 })
                               }
                             />
-                          )}
-                        </div>
-                      </details>
+                            <NameForm
+                              label="新分支名称"
+                              button="创建空分支"
+                              disabled={canWrite || archived}
+                              onSave={(name) =>
+                                run(async () => {
+                                  const args = {
+                                    projectId: project.id,
+                                    expected: project.version,
+                                    name,
+                                  };
+                                  await mutate(['branch.create', args], (commandId) =>
+                                    workspace('branch.create', { ...args, commandId }),
+                                  );
+                                  setBranches(
+                                    await workspace('branch.list', { projectId: project.id }),
+                                  );
+                                })
+                              }
+                            />
+                            {branch && (
+                              <NameForm
+                                key={branch.id}
+                                label="分支名称"
+                                button="更新分支名称"
+                                initial={branch.name}
+                                disabled={canWrite || archived}
+                                onSave={(name) =>
+                                  run(async () => {
+                                    const args = {
+                                      projectId: project.id,
+                                      branchId: branch.id,
+                                      expected: branch.version,
+                                      name,
+                                    };
+                                    await mutate(['branch.rename', args], (commandId) =>
+                                      workspace('branch.rename', { ...args, commandId }),
+                                    );
+                                    const items = await workspace('branch.list', {
+                                      projectId: project.id,
+                                    });
+                                    setBranches(items);
+                                    setBranch(
+                                      items.find((item) => item.id === branch.id) ?? branch,
+                                    );
+                                  })
+                                }
+                              />
+                            )}
+                          </div>
+                        </details>
 
-                      <nav className="spatial-segmented" aria-label="作品视图">
-                        <button aria-pressed={tab === 'draft'} onClick={() => setTab('draft')}>
-                          草稿便签
-                        </button>
-                        <button
-                          aria-pressed={tab === 'history'}
-                          disabled={canWrite || !scope}
-                          onClick={() =>
-                            void run(async () => {
-                              if (!scope) return;
-                              setHistory(
-                                await workspace('draft.history', {
-                                  ...scope,
-                                  before: Number.MAX_SAFE_INTEGER,
-                                }),
-                              );
-                              setComparison(undefined);
-                              setTab('history');
-                            })
-                          }
-                        >
-                          版本历史
-                        </button>
-                        <button
-                          aria-pressed={tab === 'assets'}
-                          disabled={canWrite || !scope}
-                          onClick={() =>
-                            void run(async () => {
-                              if (!scope) return;
-                              setAssets(await workspace('asset.list', scope));
-                              setTab('assets');
-                            })
-                          }
-                        >
-                          素材
-                        </button>
-                        <button
-                          aria-pressed={tab === 'approvals'}
-                          onClick={() => setTab('approvals')}
-                        >
-                          审批
-                        </button>
-                        <button
-                          aria-pressed={tab === 'blueprints'}
-                          onClick={() => setTab('blueprints')}
-                        >
-                          蓝图
-                        </button>
-                        <button
-                          aria-pressed={tab === 'research'}
-                          onClick={() => setTab('research')}
-                        >
-                          研究
-                        </button>
-                        <button aria-pressed={tab === 'story'} onClick={() => setTab('story')}>
-                          故事档案
-                        </button>
-                      </nav>
-                    </section>
-                  )}
-
-                  {tab === 'draft' && (
-                    <div className="glass-surface-card work-editor">
-                      <label htmlFor="ordinary-draft">
-                        分支总草稿便签 · {dirty ? '有未保存编辑' : `版本 ${draft.version}`}
-                      </label>
-                      <textarea
-                        id="ordinary-draft"
-                        rows={12}
-                        value={content}
-                        disabled={busy}
-                        readOnly={archived}
-                        onChange={(event) => setContent(event.target.value)}
-                      />
-                      <div className="work-row">
-                        <button
-                          className="btn-primary"
-                          disabled={canWrite || archived || !dirty || conflict}
-                          onClick={() => {
-                            prepareSaveSound();
-                            void run(() => writeDraft('draft.save'));
-                          }}
-                        >
-                          保存草稿
-                        </button>
-                        <button
-                          disabled={canWrite || archived || dirty || !draft.version || conflict}
-                          onClick={() => void run(() => writeDraft('draft.snapshot'))}
-                        >
-                          创建检查点快照
-                        </button>
-                        <button
-                          disabled={canWrite || dirty || !draft.version}
-                          onClick={() => void run(exportDraft)}
-                        >
-                          导出已保存版本
-                        </button>
-                        <label className="work-row">
-                          <input
-                            type="checkbox"
-                            checked={soundEnabled}
-                            onChange={(event) => toggleSound(event.currentTarget.checked)}
-                          />
-                          <span>保存提示音</span>
-                        </label>
-                        {conflict && (
+                        <nav className="spatial-segmented" aria-label="作品视图">
+                          <button aria-pressed={tab === 'draft'} onClick={() => setTab('draft')}>
+                            草稿便签
+                          </button>
                           <button
-                            disabled={canWrite}
+                            aria-pressed={tab === 'history'}
+                            disabled={canWrite || !scope}
                             onClick={() =>
                               void run(async () => {
                                 if (!scope) return;
-                                const latest = await workspace('draft.current', scope);
-                                setComparison(latest);
-                                setNotice('已读取磁盘版本；不会修改编辑区。');
+                                setHistory(
+                                  await workspace('draft.history', {
+                                    ...scope,
+                                    before: Number.MAX_SAFE_INTEGER,
+                                  }),
+                                );
+                                setComparison(undefined);
+                                setTab('history');
                               })
                             }
                           >
-                            查看磁盘版本
+                            版本历史
                           </button>
-                        )}
-                        {conflict && comparison && (
                           <button
-                            disabled={canWrite}
+                            aria-pressed={tab === 'assets'}
+                            disabled={canWrite || !scope}
+                            onClick={() =>
+                              void run(async () => {
+                                if (!scope) return;
+                                setAssets(await workspace('asset.list', scope));
+                                setTab('assets');
+                              })
+                            }
+                          >
+                            素材
+                          </button>
+                          <button
+                            aria-pressed={tab === 'approvals'}
+                            onClick={() => setTab('approvals')}
+                          >
+                            审批
+                          </button>
+                          <button
+                            aria-pressed={tab === 'blueprints'}
+                            onClick={() => setTab('blueprints')}
+                          >
+                            蓝图
+                          </button>
+                          <button
+                            aria-pressed={tab === 'research'}
+                            onClick={() => setTab('research')}
+                          >
+                            研究
+                          </button>
+                          <button aria-pressed={tab === 'story'} onClick={() => setTab('story')}>
+                            故事档案
+                          </button>
+                        </nav>
+                      </section>
+                    )}
+
+                    {tab === 'draft' && (
+                      <div className="glass-surface-card work-editor">
+                        <label htmlFor="ordinary-draft">
+                          分支总草稿便签 · {dirty ? '有未保存编辑' : `版本 ${draft.version}`}
+                        </label>
+                        <textarea
+                          id="ordinary-draft"
+                          rows={12}
+                          value={content}
+                          disabled={busy}
+                          readOnly={archived}
+                          onChange={(event) => setContent(event.target.value)}
+                        />
+                        <div className="work-row">
+                          <button
+                            className="btn-primary"
+                            disabled={canWrite || archived || !dirty || conflict}
                             onClick={() => {
-                              if (
-                                window.confirm(
-                                  '保留当前编辑，改用已查看的磁盘版本作为下一次保存的基准？',
-                                )
-                              ) {
-                                setDraft(comparison);
-                                setComparison(undefined);
-                                setConflict(false);
-                              }
+                              prepareSaveSound();
+                              void run(() => writeDraft('draft.save'));
                             }}
                           >
-                            采用磁盘版本为基准
+                            保存草稿
                           </button>
+                          <button
+                            disabled={canWrite || archived || dirty || !draft.version || conflict}
+                            onClick={() => void run(() => writeDraft('draft.snapshot'))}
+                          >
+                            创建检查点快照
+                          </button>
+                          <button
+                            disabled={canWrite || dirty || !draft.version}
+                            onClick={() => void run(exportDraft)}
+                          >
+                            导出已保存版本
+                          </button>
+                          <label className="work-row">
+                            <input
+                              type="checkbox"
+                              checked={soundEnabled}
+                              onChange={(event) => toggleSound(event.currentTarget.checked)}
+                            />
+                            <span>保存提示音</span>
+                          </label>
+                          {conflict && (
+                            <button
+                              disabled={canWrite}
+                              onClick={() =>
+                                void run(async () => {
+                                  if (!scope) return;
+                                  const latest = await workspace('draft.current', scope);
+                                  setComparison(latest);
+                                  setNotice('已读取磁盘版本；不会修改编辑区。');
+                                })
+                              }
+                            >
+                              查看磁盘版本
+                            </button>
+                          )}
+                          {conflict && comparison && (
+                            <button
+                              disabled={canWrite}
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    '保留当前编辑，改用已查看的磁盘版本作为下一次保存的基准？',
+                                  )
+                                ) {
+                                  setDraft(comparison);
+                                  setComparison(undefined);
+                                  setConflict(false);
+                                }
+                              }}
+                            >
+                              采用磁盘版本为基准
+                            </button>
+                          )}
+                        </div>
+                        {conflict && comparison && (
+                          <pre aria-label="磁盘草稿">{comparison.content}</pre>
                         )}
                       </div>
-                      {conflict && comparison && (
-                        <pre aria-label="磁盘草稿">{comparison.content}</pre>
-                      )}
-                    </div>
-                  )}
+                    )}
 
-                  {tab === 'history' && (
-                    <section className="glass-surface-card" aria-label="版本历史">
-                      {!history.length && <p className="work-note">尚无普通草稿版本。</p>}
-                      <ul className="work-list">
-                        {history.map((entry) => (
-                          <li key={entry.version} style={{ justifyContent: 'space-between' }}>
-                            <button
-                              disabled={canWrite}
-                              onClick={() =>
-                                void run(async () => {
-                                  if (scope)
-                                    setComparison(
-                                      await workspace('draft.read', {
-                                        ...scope,
-                                        source: entry.version,
-                                      }),
-                                    );
-                                })
-                              }
-                            >
-                              对比版本 v{entry.version}
-                            </button>
-                            <time className="work-note" dateTime={entry.created_at}>
-                              {new Date(entry.created_at).toLocaleString()}
-                            </time>
-                          </li>
-                        ))}
-                      </ul>
-                      {history.length >= 50 && (
-                        <button
-                          style={{ marginBlockStart: 8 }}
-                          disabled={canWrite}
-                          onClick={() =>
-                            void run(async () => {
-                              if (scope)
-                                setHistory([
-                                  ...history,
-                                  ...(await workspace('draft.history', {
-                                    ...scope,
-                                    before: history.at(-1)!.version,
-                                  })),
-                                ]);
-                            })
-                          }
-                        >
-                          更早版本
-                        </button>
-                      )}
-                      {comparison && (
-                        <div style={{ marginBlockStart: 12 }}>
-                          <Diff older={comparison} current={draft} />
+                    {tab === 'history' && (
+                      <section className="glass-surface-card" aria-label="版本历史">
+                        {!history.length && <p className="work-note">尚无普通草稿版本。</p>}
+                        <ul className="work-list">
+                          {history.map((entry) => (
+                            <li key={entry.version} style={{ justifyContent: 'space-between' }}>
+                              <button
+                                disabled={canWrite}
+                                onClick={() =>
+                                  void run(async () => {
+                                    if (scope)
+                                      setComparison(
+                                        await workspace('draft.read', {
+                                          ...scope,
+                                          source: entry.version,
+                                        }),
+                                      );
+                                  })
+                                }
+                              >
+                                对比版本 v{entry.version}
+                              </button>
+                              <time className="work-note" dateTime={entry.created_at}>
+                                {new Date(entry.created_at).toLocaleString()}
+                              </time>
+                            </li>
+                          ))}
+                        </ul>
+                        {history.length >= 50 && (
                           <button
-                            style={{ marginBlockStart: 10 }}
-                            className="btn-primary"
-                            disabled={
-                              canWrite || archived || dirty || comparison.version >= draft.version
-                            }
-                            onClick={() => {
-                              if (window.confirm(`以版本 ${comparison.version} 的正文创建新版本？`))
-                                void run(() => writeDraft('draft.restore', comparison));
-                            }}
-                          >
-                            恢复为新版本
-                          </button>
-                        </div>
-                      )}
-                    </section>
-                  )}
-
-                  {tab === 'assets' && scope && visible && (
-                    <BranchMedia
-                      key={scope.branchId}
-                      scope={scope}
-                      items={assets}
-                      readOnly={archived}
-                    />
-                  )}
-
-                  {scope && (
-                    <div key={scope.branchId}>
-                      {page === 'command' && (
-                        <CommandCenter scope={scope} readOnly={archived} workflowId={workflowId} />
-                      )}
-                      {page === 'memory' && <MemoryCenter scope={scope} readOnly={archived} />}
-                      {page === 'advisor' && <CreativeAdvisor scope={scope} />}
-                      {page === 'agents' && (
-                        <AgentCenter
-                          key={workflowId ?? 'agents'}
-                          {...scope}
-                          readOnly={archived}
-                          workflowId={workflowId}
-                        />
-                      )}
-                      {page === 'extensions' && (
-                        <ExtensionCenter scope={scope} readOnly={archived} />
-                      )}
-                      {page === 'outcomes' && (
-                        <Outcomes scope={scope} title={project.name} readOnly={archived} />
-                      )}
-                      <WorkspacePane active={page === 'style'}>
-                        <div style={{ display: 'grid', gap: 14 }}>
-                          <StyleLayerOverview />
-                          <StyleProfile {...scope} layer="author" readOnly={archived} />
-                          <StyleProfile {...scope} layer="project" readOnly={archived} />
-                        </div>
-                      </WorkspacePane>
-                      <WorkspacePane active={visible && tab === 'approvals'}>
-                        <Approvals scope={scope} readOnly={archived} proposalId={proposalId} />
-                      </WorkspacePane>
-                      <WorkspacePane active={visible && tab === 'blueprints'}>
-                        <CreativeBlueprints scope={scope} readOnly={archived} />
-                      </WorkspacePane>
-                      <WorkspacePane
-                        active={
-                          visible &&
-                          tab === 'story' &&
-                          !writing &&
-                          (page === 'world' || page === 'projects')
-                        }
-                      >
-                        <div style={{ display: 'grid', gap: 12 }}>
-                          {page === 'world' && (
-                            <details className="story-history">
-                              <summary>核心正史（只读查看与历史版本）</summary>
-                              <ProtectedVersions scope={scope} readOnly={archived} target="canon" />
-                            </details>
-                          )}
-                          <div className="work-row">
-                            <button
-                              disabled={canWrite}
-                              onClick={() =>
-                                void run(async () => {
-                                  const count = await exportStoryBible(scope, project.name);
-                                  setNotice(
-                                    count
-                                      ? `已发起 ${count} 份故事档案的 Markdown 下载。`
-                                      : '当前分支没有故事档案。',
-                                  );
-                                })
-                              }
-                            >
-                              导出故事设定集（Markdown）
-                            </button>
-                          </div>
-                          <StoryWorkspace
-                            scope={scope}
-                            readOnly={archived}
-                            target={page === 'world' ? target : undefined}
-                          />
-                        </div>
-                      </WorkspacePane>
-                      <WorkspacePane active={page === 'characters'}>
-                        <StoryWorkspace
-                          scope={scope}
-                          readOnly={archived}
-                          allowedKinds={['character', 'character_relationship']}
-                          heading="人物工作室"
-                          target={page === 'characters' ? target : undefined}
-                        />
-                      </WorkspacePane>
-                      <WorkspacePane active={page === 'plot'}>
-                        <StoryWorkspace
-                          scope={scope}
-                          readOnly={archived}
-                          allowedKinds={['story_arc', 'story_fact', 'foreshadowing']}
-                          heading="剧情工作室"
-                          target={page === 'plot' ? target : undefined}
-                        />
-                      </WorkspacePane>
-                      <WorkspacePane active={page === 'timeline'}>
-                        <StoryWorkspace
-                          scope={scope}
-                          readOnly={archived}
-                          allowedKinds={['narrative_event']}
-                          heading="时间线"
-                          target={page === 'timeline' ? target : undefined}
-                        />
-                      </WorkspacePane>
-                      <WorkspacePane active={visible && writing}>
-                        <StoryWorkspace
-                          scope={scope}
-                          readOnly={archived}
-                          chaptersOnly
-                          target={writing ? target : undefined}
-                          workflowId={writing ? workflowId : undefined}
-                        />
-                        <div
-                          className="work-row"
-                          style={{
-                            padding: '10px 18px',
-                            borderBlockStart: '1px solid var(--border-subtle)',
-                            background: 'var(--surface-canvas)',
-                          }}
-                        >
-                          <button
+                            style={{ marginBlockStart: 8 }}
                             disabled={canWrite}
                             onClick={() =>
                               void run(async () => {
-                                const count = await exportManuscript(scope, project.name);
-                                setNotice(
-                                  count
-                                    ? `已发起 ${count} 章已保存正文的 Markdown 下载。`
-                                    : '当前分支没有已保存的正文。',
-                                );
+                                if (scope)
+                                  setHistory([
+                                    ...history,
+                                    ...(await workspace('draft.history', {
+                                      ...scope,
+                                      before: history.at(-1)!.version,
+                                    })),
+                                  ]);
                               })
                             }
                           >
-                            导出全书已保存正文（Markdown）
+                            更早版本
                           </button>
-                        </div>
-                      </WorkspacePane>
-                      <WorkspacePane active={visible && tab === 'research'}>
-                        <div style={{ display: 'grid', gap: 12 }}>
-                          <div className="work-row">
+                        )}
+                        {comparison && (
+                          <div style={{ marginBlockStart: 12 }}>
+                            <Diff older={comparison} current={draft} />
+                            <button
+                              style={{ marginBlockStart: 10 }}
+                              className="btn-primary"
+                              disabled={
+                                canWrite || archived || dirty || comparison.version >= draft.version
+                              }
+                              onClick={() => {
+                                if (
+                                  window.confirm(`以版本 ${comparison.version} 的正文创建新版本？`)
+                                )
+                                  void run(() => writeDraft('draft.restore', comparison));
+                              }}
+                            >
+                              恢复为新版本
+                            </button>
+                          </div>
+                        )}
+                      </section>
+                    )}
+
+                    {tab === 'assets' && scope && visible && (
+                      <BranchMedia
+                        key={scope.branchId}
+                        scope={scope}
+                        items={assets}
+                        readOnly={archived}
+                      />
+                    )}
+
+                    {scope && (
+                      <div key={scope.branchId}>
+                        {page === 'command' && (
+                          <CommandCenter
+                            scope={scope}
+                            readOnly={archived}
+                            workflowId={workflowId}
+                          />
+                        )}
+                        {page === 'memory' && (
+                          <div className="workspace-body-stack" style={{ padding: 0 }}>
+                            <MemoryKnowledgeHub
+                              scope={scope}
+                              readOnly={archived}
+                              initialTab="memgraph"
+                            />
+                            <MemoryCenter scope={scope} readOnly={archived} />
+                          </div>
+                        )}
+                        {page === 'advisor' && <CreativeAdvisor scope={scope} />}
+                        {page === 'agents' && (
+                          <AgentCenter
+                            key={workflowId ?? 'agents'}
+                            {...scope}
+                            readOnly={archived}
+                            workflowId={workflowId}
+                          />
+                        )}
+                        {page === 'extensions' && (
+                          <div className="workspace-body-stack" style={{ padding: 0 }}>
+                            <CoworkSkillHub scope={scope} readOnly={archived} />
+                            <MemoryKnowledgeHub
+                              scope={scope}
+                              readOnly={archived}
+                              initialTab="mcp"
+                            />
+                            <ExtensionCenter scope={scope} readOnly={archived} />
+                          </div>
+                        )}
+                        {page === 'outcomes' && (
+                          <Outcomes scope={scope} title={project.name} readOnly={archived} />
+                        )}
+                        <WorkspacePane active={page === 'style'}>
+                          <div style={{ display: 'grid', gap: 14 }}>
+                            <StyleLayerOverview />
+                            <StyleProfile {...scope} layer="author" readOnly={archived} />
+                            <StyleProfile {...scope} layer="project" readOnly={archived} />
+                          </div>
+                        </WorkspacePane>
+                        <WorkspacePane active={visible && tab === 'approvals'}>
+                          <Approvals scope={scope} readOnly={archived} proposalId={proposalId} />
+                        </WorkspacePane>
+                        <WorkspacePane active={visible && tab === 'blueprints'}>
+                          <CreativeBlueprints scope={scope} readOnly={archived} />
+                        </WorkspacePane>
+                        <WorkspacePane
+                          active={
+                            visible &&
+                            tab === 'story' &&
+                            !writing &&
+                            (page === 'world' || page === 'projects')
+                          }
+                        >
+                          <div style={{ display: 'grid', gap: 12 }}>
+                            {page === 'world' && (
+                              <details className="story-history">
+                                <summary>核心正史（只读查看与历史版本）</summary>
+                                <ProtectedVersions
+                                  scope={scope}
+                                  readOnly={archived}
+                                  target="canon"
+                                />
+                              </details>
+                            )}
+                            <div className="work-row">
+                              <button
+                                disabled={canWrite}
+                                onClick={() =>
+                                  void run(async () => {
+                                    const count = await exportStoryBible(scope, project.name);
+                                    setNotice(
+                                      count
+                                        ? `已发起 ${count} 份故事档案的 Markdown 下载。`
+                                        : '当前分支没有故事档案。',
+                                    );
+                                  })
+                                }
+                              >
+                                导出故事设定集（Markdown）
+                              </button>
+                            </div>
+                            <StoryWorkspace
+                              scope={scope}
+                              readOnly={archived}
+                              target={page === 'world' ? target : undefined}
+                            />
+                          </div>
+                        </WorkspacePane>
+                        <WorkspacePane active={page === 'characters'}>
+                          <StoryWorkspace
+                            scope={scope}
+                            readOnly={archived}
+                            allowedKinds={['character', 'character_relationship']}
+                            heading="人物工作室"
+                            target={page === 'characters' ? target : undefined}
+                          />
+                        </WorkspacePane>
+                        <WorkspacePane active={page === 'plot'}>
+                          <div style={{ display: 'grid', gap: 14 }}>
+                            <BraindumpBoard scope={scope} readOnly={archived} />
+                            <StoryWorkspace
+                              scope={scope}
+                              readOnly={archived}
+                              allowedKinds={['story_arc', 'story_fact', 'foreshadowing']}
+                              heading="剧情工作室"
+                              target={page === 'plot' ? target : undefined}
+                            />
+                          </div>
+                        </WorkspacePane>
+                        <WorkspacePane active={page === 'timeline'}>
+                          <div style={{ display: 'grid', gap: 14 }}>
+                            <SwimlaneTimeline scope={scope} readOnly={archived} />
+                            <StoryWorkspace
+                              scope={scope}
+                              readOnly={archived}
+                              allowedKinds={['narrative_event']}
+                              heading="时间线"
+                              target={page === 'timeline' ? target : undefined}
+                            />
+                          </div>
+                        </WorkspacePane>
+                        <WorkspacePane active={visible && writing}>
+                          <StoryWorkspace
+                            scope={scope}
+                            readOnly={archived}
+                            chaptersOnly
+                            target={writing ? target : undefined}
+                            workflowId={writing ? workflowId : undefined}
+                          />
+                          <div
+                            className="work-row"
+                            style={{
+                              padding: '10px 18px',
+                              borderBlockStart: '1px solid var(--border-subtle)',
+                              background: 'var(--surface-canvas)',
+                            }}
+                          >
                             <button
                               disabled={canWrite}
                               onClick={() =>
                                 void run(async () => {
-                                  const count = await exportResearch(scope, project.name);
+                                  const count = await exportManuscript(scope, project.name);
                                   setNotice(
                                     count
-                                      ? `已发起 ${count} 条研究资料的 Markdown 下载。`
-                                      : '当前分支没有研究资料。',
+                                      ? `已发起 ${count} 章已保存正文的 Markdown 下载。`
+                                      : '当前分支没有已保存的正文。',
                                   );
                                 })
                               }
                             >
-                              导出研究资料（Markdown）
+                              导出全书已保存正文（Markdown）
                             </button>
                           </div>
-                          <ResearchWorkspace
-                            scope={scope}
-                            readOnly={archived}
-                            target={page === 'research' ? target : undefined}
-                          />
-                        </div>
-                      </WorkspacePane>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+                        </WorkspacePane>
+                        <WorkspacePane active={visible && tab === 'research'}>
+                          <div style={{ display: 'grid', gap: 12 }}>
+                            <div className="work-row">
+                              <button
+                                disabled={canWrite}
+                                onClick={() =>
+                                  void run(async () => {
+                                    const count = await exportResearch(scope, project.name);
+                                    setNotice(
+                                      count
+                                        ? `已发起 ${count} 条研究资料的 Markdown 下载。`
+                                        : '当前分支没有研究资料。',
+                                    );
+                                  })
+                                }
+                              >
+                                导出研究资料（Markdown）
+                              </button>
+                            </div>
+                            <ResearchWorkspace
+                              scope={scope}
+                              readOnly={archived}
+                              target={page === 'research' ? target : undefined}
+                            />
+                          </div>
+                        </WorkspacePane>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </Suspense>
           </main>
 
           {/* Auxiliary SideChat Drawer (Non-blocking Private Advisor & Branch Pulse) */}

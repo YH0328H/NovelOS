@@ -5,7 +5,7 @@ from pathlib import Path
 from alembic import command as migration
 from alembic.config import Config
 
-from novelos_api.connector_calls import CONNECTOR_CALLS_REVISION
+from novelos_api.creative_ecosystem import PHASE_D_REVISION
 from novelos_api.desktop_workspace import _url
 from novelos_api.project_domain.recovery import DATABASE, Backup, _verify, backup, restore
 
@@ -21,5 +21,5 @@ def upgrade_candidate(candidate: Path) -> None:
     file = candidate / DATABASE
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     config.cmd_opts = type("Options", (), {"x": [f"db={_url(file)}"]})()
-    migration.upgrade(config, CONNECTOR_CALLS_REVISION)
+    migration.upgrade(config, PHASE_D_REVISION)
     _verify(file)

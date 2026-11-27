@@ -35,7 +35,7 @@ export function ThemeStudio({
           <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 600 }}>Theme Studio · 主题工作室</h2>
         </div>
         <p className="work-note" style={{ margin: '4px 0 0' }}>
-          5 套精调桌面驾驶舱皮肤，即时热切换；所有皮肤均通过 WCAG AA 文本对比度与 1px 精工边框校验。
+          整合 3 套全维度桌面美学主题（色彩、材质肌理、排印节奏与动效曲线联动切换）。
         </p>
       </header>
 
@@ -102,6 +102,13 @@ export function ThemeStudio({
                   )}
                 </div>
                 <span className="work-note">{item.subtitle}</span>
+                <div className="theme-tag-row">
+                  {item.tags.map((tag) => (
+                    <span key={tag} className="theme-tag-chip">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
               </div>
             </button>
           );

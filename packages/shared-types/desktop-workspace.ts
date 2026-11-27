@@ -338,6 +338,546 @@ export interface DesktopOperations {
   'model.set': [RemoteModelSettings & { key: string; remember?: boolean }, null];
   'model.clear': [Record<string, never>, null];
   'model.test': [{ confirmed: true; review?: boolean }, { model: string }];
+  'model.presets': [
+    Record<string, never>,
+    {
+      presets: {
+        id: string;
+        name: string;
+        providerType: 'openai_compatible' | 'anthropic' | 'gemini' | 'ollama';
+        baseUrl: string;
+        cacheTemplate: string;
+        defaultModels: string[];
+      }[];
+      cacheTemplates: { id: string; label: string; desc: string }[];
+    },
+  ];
+  'model.channelList': [
+    Record<string, never>,
+    {
+      channels: {
+        id: string;
+        name: string;
+        providerType: 'openai_compatible' | 'anthropic' | 'gemini' | 'ollama';
+        baseUrl: string;
+        enabled: boolean;
+        allowWork: boolean;
+        allowLanHttp: boolean;
+        cacheTemplate: string;
+        tokenLimitField: 'max_completion_tokens' | 'max_tokens';
+        jsonMode: boolean;
+        models: string[];
+        defaultModel: string;
+        hasKey: boolean;
+        updatedAt: string;
+      }[];
+      routing: Record<string, { channelId: string; model: string }>;
+    },
+  ];
+  'model.channelSave': [
+    {
+      id?: string;
+      name: string;
+      providerType: 'openai_compatible' | 'anthropic' | 'gemini' | 'ollama';
+      baseUrl: string;
+      key?: string;
+      enabled: boolean;
+      allowWork: boolean;
+      allowLanHttp?: boolean;
+      cacheTemplate: string;
+      tokenLimitField?: 'max_completion_tokens' | 'max_tokens';
+      jsonMode?: boolean;
+      models: string[];
+      defaultModel?: string;
+    },
+    {
+      id: string;
+      name: string;
+      providerType: 'openai_compatible' | 'anthropic' | 'gemini' | 'ollama';
+      baseUrl: string;
+      enabled: boolean;
+      allowWork: boolean;
+      allowLanHttp: boolean;
+      cacheTemplate: string;
+      tokenLimitField: 'max_completion_tokens' | 'max_tokens';
+      jsonMode: boolean;
+      models: string[];
+      defaultModel: string;
+      hasKey: boolean;
+      updatedAt: string;
+    },
+  ];
+  'model.channelDelete': [{ id: string }, null];
+  'model.fetchModels': [
+    {
+      channelId?: string;
+      providerType: 'openai_compatible' | 'anthropic' | 'gemini' | 'ollama';
+      baseUrl: string;
+      key?: string;
+      allowLanHttp?: boolean;
+    },
+    { models: string[] },
+  ];
+  'model.channelTest': [
+    {
+      channelId?: string;
+      providerType: 'openai_compatible' | 'anthropic' | 'gemini' | 'ollama';
+      baseUrl: string;
+      key?: string;
+      model: string;
+      allowLanHttp?: boolean;
+      cacheTemplate?: string;
+      tokenLimitField?: 'max_completion_tokens' | 'max_tokens';
+      jsonMode?: boolean;
+    },
+    {
+      model: string;
+      latencyMs: number;
+      cacheTemplate: string;
+      cacheReadTokens: number | null;
+      cacheWriteTokens: number | null;
+    },
+  ];
+  'model.routingSave': [
+    { role: 'writer' | 'reviewer' | 'chat' | 'advisor' | 'summarizer' | 'embedding'; channelId?: string | null; model?: string | null },
+    Record<string, { channelId: string; model: string }>,
+  ];
+  'chat.agents': [
+    Record<string, never>,
+    {
+      id: string;
+      name: string;
+      tagline: string;
+      role: string;
+      systemPrompt: string;
+      defaultPermissions: Record<string, boolean>;
+    }[],
+  ];
+  'chat.threadList': [
+    BranchScope,
+    {
+      id: string;
+      title: string;
+      agentRole: string;
+      permissions: Record<string, boolean>;
+      contextLimit: number;
+      lastTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+      createdAt: string;
+      updatedAt: string;
+    }[],
+  ];
+  'chat.threadCreate': [
+    BranchScope & {
+      title: string;
+      agentRole: string;
+      permissions?: Record<string, boolean>;
+      contextLimit?: number;
+    },
+    DesktopOperations['chat.threadList'][1][number],
+  ];
+  'chat.threadRead': [
+    BranchScope & { threadId: string },
+    {
+      thread: DesktopOperations['chat.threadList'][1][number];
+      turns: {
+        id: string;
+        seq: number;
+        role: 'user' | 'assistant' | 'tool' | 'system_checkpoint';
+        content: string;
+        thinking: string;
+        steps: { title: string; status: string }[];
+        artifacts: { id: string; title: string; kind: string; content: string }[];
+        citations: string[];
+        approval: {
+          id: string;
+          status: 'pending' | 'approve' | 'edit' | 'reject' | 'respond';
+          title: string;
+          summary: string;
+          proposedText: string;
+          decision: string | null;
+          note: string;
+        } | null;
+        tokenCount: number;
+        compactedIntoId: string | null;
+        createdAt: string;
+      }[];
+      checkpoints: {
+        id: string;
+        tier: string;
+        summary: string;
+        coveredTurnCount: number;
+        savedTokens: number;
+        createdAt: string;
+        updatedAt: string;
+      }[];
+    },
+  ];
+  'chat.threadDelete': [BranchScope & { threadId: string }, null];
+  'chat.send': [
+    BranchScope & { threadId: string; content: string; citations?: string[] },
+    DesktopOperations['chat.threadRead'][1],
+  ];
+  'chat.compact': [
+    BranchScope & { threadId: string; keepRecent?: number },
+    DesktopOperations['chat.threadRead'][1],
+  ];
+  'chat.checkpointEdit': [
+    BranchScope & { threadId: string; checkpointId: string; summary: string },
+    DesktopOperations['chat.threadRead'][1],
+  ];
+  'chat.approveAction': [
+    BranchScope & {
+      threadId: string;
+      turnId: string;
+      decision: 'approve' | 'edit' | 'reject' | 'respond';
+      note?: string;
+      editedText?: string;
+    },
+    DesktopOperations['chat.threadRead'][1],
+  ];
+  'lorebook.list': [
+    BranchScope,
+    {
+      id: string;
+      title: string;
+      keys: string[];
+      secondaryKeys: string[];
+      logic: 'OR' | 'AND' | 'REGEX';
+      scanDepth: number;
+      recursiveEnabled: boolean;
+      priority: number;
+      tokenBudget: number;
+      content: string;
+      enabled: boolean;
+      updatedAt: string;
+    }[],
+  ];
+  'lorebook.save': [
+    BranchScope & {
+      id?: string;
+      title: string;
+      keys: string[];
+      secondaryKeys?: string[];
+      logic?: 'OR' | 'AND' | 'REGEX';
+      scanDepth?: number;
+      recursiveEnabled?: boolean;
+      priority?: number;
+      tokenBudget?: number;
+      content: string;
+      enabled?: boolean;
+    },
+    DesktopOperations['lorebook.list'][1][number],
+  ];
+  'lorebook.delete': [BranchScope & { id: string }, null];
+  'lorebook.activate': [
+    BranchScope & { sampleText: string; totalBudget?: number },
+    {
+      activated: {
+        id: string;
+        title: string;
+        depth: number;
+        matchedKeys: string[];
+        tokens: number;
+        content: string;
+      }[];
+      totalTokens: number;
+      budget: number;
+    },
+  ];
+  'memgraph.atomsList': [
+    BranchScope & { tier?: 'core' | 'recall' | 'archival' },
+    {
+      id: string;
+      tier: 'core' | 'recall' | 'archival';
+      title: string;
+      content: string;
+      tags: string[];
+      linkedIds: string[];
+      chapterNum: number;
+      status: 'provisional' | 'protected';
+      updatedAt: string;
+    }[],
+  ];
+  'memgraph.atomSave': [
+    BranchScope & {
+      id?: string;
+      tier?: 'core' | 'recall' | 'archival';
+      title: string;
+      content: string;
+      tags?: string[];
+      linkedIds?: string[];
+      chapterNum?: number;
+      status?: 'provisional' | 'protected';
+    },
+    DesktopOperations['memgraph.atomsList'][1][number],
+  ];
+  'memgraph.edgesList': [
+    BranchScope & { chapterNum?: number },
+    {
+      id: string;
+      sourceEntity: string;
+      relation: string;
+      targetEntity: string;
+      validFromChapter: number;
+      validToChapter: number | null;
+      evidence: string;
+      status: 'provisional' | 'protected';
+      updatedAt: string;
+    }[],
+  ];
+  'memgraph.edgeSave': [
+    BranchScope & {
+      id?: string;
+      sourceEntity: string;
+      relation: string;
+      targetEntity: string;
+      validFromChapter?: number;
+      validToChapter?: number | null;
+      evidence?: string;
+      status?: 'provisional' | 'protected';
+    },
+    DesktopOperations['memgraph.edgesList'][1][number],
+  ];
+  'memgraph.edgeInvalidate': [
+    BranchScope & { id: string; validToChapter: number },
+    DesktopOperations['memgraph.edgesList'][1][number],
+  ];
+  'memgraph.recall': [
+    BranchScope & { seedEntities: string[]; chapterNum: number; maxHops?: number },
+    {
+      chapterNum: number;
+      seedEntities: string[];
+      edges: (DesktopOperations['memgraph.edgesList'][1][number] & { hop: number })[];
+    },
+  ];
+  'rag.docList': [
+    BranchScope,
+    {
+      id: string;
+      filename: string;
+      format: string;
+      charCount: number;
+      chunkCount: number;
+      createdAt: string;
+    }[],
+  ];
+  'rag.docImport': [
+    BranchScope & { filename: string; contentBase64: string },
+    DesktopOperations['rag.docList'][1][number],
+  ];
+  'rag.docDelete': [BranchScope & { id: string }, null];
+  'rag.search': [
+    BranchScope & { query: string; topK?: number },
+    {
+      chunkId: string;
+      documentId: string;
+      filename: string;
+      seq: number;
+      score: number;
+      content: string;
+      charStart: number;
+      charEnd: number;
+    }[],
+  ];
+  'mcp.serverList': [
+    BranchScope,
+    {
+      id: string;
+      name: string;
+      transport: 'stdio' | 'streamable_http' | 'sse';
+      command: string;
+      args: string[];
+      envKeys: string[];
+      endpoint: string;
+      headerKeys: string[];
+      readOnlyOnly: boolean;
+      enabled: boolean;
+      updatedAt: string;
+    }[],
+  ];
+  'mcp.serverSave': [
+    BranchScope & {
+      id?: string;
+      name: string;
+      transport: 'stdio' | 'streamable_http' | 'sse';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      endpoint?: string;
+      headers?: Record<string, string>;
+      readOnlyOnly?: boolean;
+      enabled?: boolean;
+    },
+    DesktopOperations['mcp.serverList'][1][number],
+  ];
+  'mcp.serverDelete': [BranchScope & { id: string }, null];
+  'mcp.serverInspect': [
+    BranchScope & { id: string },
+    { name: string; description: string; readOnly: boolean }[],
+  ];
+  'braindump.generate': [
+    BranchScope & { rawIdea: string; targets?: string[]; modelRole?: string },
+    {
+      provider: string;
+      model: string;
+      items: {
+        id: string;
+        kind: 'outline' | 'character' | 'world' | 'plotline';
+        title: string;
+        summary: string;
+        trackName: string;
+        chapterIndex: number;
+        keys: string[];
+      }[];
+    },
+  ];
+  'braindump.adopt': [
+    BranchScope & {
+      items: {
+        kind: string;
+        title: string;
+        summary: string;
+        trackName?: string;
+        chapterIndex?: number;
+        keys?: string[];
+      }[];
+    },
+    { adoptedCount: number; createdBeats: number; createdLoreEntries: number },
+  ];
+  'timeline.swimlane': [
+    BranchScope,
+    {
+      tracks: { id: string; name: string; color: string }[];
+      chapters: number[];
+      beats: {
+        id: string;
+        trackId: string;
+        trackName: string;
+        trackColor: string;
+        chapterIndex: number;
+        actLabel: string;
+        title: string;
+        summary: string;
+        tension: number;
+        status: 'planned' | 'drafted' | 'revised';
+        links: string[];
+        updatedAt: string;
+      }[];
+      backlinks: Record<
+        string,
+        { sourceType: 'beat' | 'lorebook'; sourceId: string; sourceTitle: string; snippet: string }[]
+      >;
+    },
+  ];
+  'timeline.saveBeat': [
+    BranchScope & {
+      id?: string;
+      trackId?: string;
+      trackName?: string;
+      trackColor?: string;
+      chapterIndex?: number;
+      actLabel?: string;
+      title: string;
+      summary?: string;
+      tension?: number;
+      status?: 'planned' | 'drafted' | 'revised';
+    },
+    DesktopOperations['timeline.swimlane'][1]['beats'][number],
+  ];
+  'timeline.deleteBeat': [BranchScope & { id: string }, null];
+  'cowork.listMounts': [
+    BranchScope,
+    {
+      id: string;
+      label: string;
+      directoryPath: string;
+      lastSyncAt: string | null;
+      lastSummary: string;
+      createdAt: string;
+    }[],
+  ];
+  'cowork.mount': [
+    BranchScope & { label?: string; directoryPath: string },
+    DesktopOperations['cowork.listMounts'][1][number],
+  ];
+  'cowork.unmount': [BranchScope & { id: string }, null];
+  'cowork.scan': [
+    BranchScope & { id: string },
+    {
+      mountId: string;
+      directoryPath: string;
+      files: {
+        filename: string;
+        status: 'synced' | 'modified' | 'local_only' | 'workspace_only';
+        localChars: number;
+        localHash: string;
+        draftId: string | null;
+        draftTitle: string;
+      }[];
+    },
+  ];
+  'cowork.export': [
+    BranchScope & { id: string },
+    { exportedCount: number; files: string[]; syncedAt: string },
+  ];
+  'cowork.import': [
+    BranchScope & { id: string; filenames: string[] },
+    {
+      importedCount: number;
+      imported: { filename: string; draftId: string; title: string }[];
+      syncedAt: string;
+    },
+  ];
+  'skills.list': [
+    BranchScope,
+    {
+      custom: {
+        id: string;
+        slug: string;
+        name: string;
+        description: string;
+        agentRole: string;
+        triggers: string[];
+        markdownBody: string;
+        enabled: boolean;
+        updatedAt?: string;
+        builtin: boolean;
+      }[];
+      templates: {
+        id: string;
+        slug: string;
+        name: string;
+        description: string;
+        agentRole: string;
+        triggers: string[];
+        markdownBody: string;
+        enabled: boolean;
+        builtin: boolean;
+      }[];
+    },
+  ];
+  'skills.importMarkdown': [
+    BranchScope & { markdown: string; id?: string },
+    {
+      id: string;
+      slug: string;
+      name: string;
+      description: string;
+      agentRole: string;
+      triggers: string[];
+      markdownBody: string;
+      enabled: boolean;
+      updatedAt: string;
+      markdown: string;
+    },
+  ];
+  'skills.exportMarkdown': [
+    BranchScope & { id: string },
+    { filename: string; markdown: string },
+  ];
+  'skills.delete': [BranchScope & { id: string }, null];
   'story.head': [BranchScope & { id: string }, StoryDraftRevision];
   'backup.list': [Record<string, never>, { id: string; createdAt: string }[]];
   'backup.create': [Record<string, never>, { id: string }];

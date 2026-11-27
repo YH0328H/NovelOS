@@ -34,6 +34,7 @@ import {
 import { exportChapterRevision } from './workspace-export';
 import { countManuscriptStats, diffManuscript, locateQuoteRange } from './writing-workbench';
 import { buildInlineDiffRows } from './approval-diff';
+import { InlineRewriteBar } from './ui/InlineRewriteBar';
 import { isImeComposing } from './ui/commands';
 import {
   extractContextEntities,
@@ -1142,6 +1143,11 @@ export function ChapterWriter({
 
             {saved ? (
               <>
+                <InlineRewriteBar
+                  busy={saving}
+                  readOnly={readOnly}
+                  onTrigger={(instruction) => void requestInlinePatch(instruction)}
+                />
                 <ManuscriptEditor
                   ref={editorRef}
                   value={manuscript}
