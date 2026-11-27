@@ -5,6 +5,18 @@ import tauri from './src-tauri/tauri.conf.json';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('@codemirror') || id.includes('@lezer')) return 'vendor-codemirror';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 1420,

@@ -1,9 +1,20 @@
-/* FOUC prevention for NovelOS Theme Studio skins & color-scheme (CSP 'self' compliant). */
+/* FOUC prevention for NovelOS v2.0 3-theme integrated system (CSP 'self' compliant). */
 (function () {
-  var DARK_SKINS = { obsidian: true, nordic: true, amber: true };
-  var LIGHT_SKINS = { ivory: true, swiss: true };
+  var DARK_SKINS = { 'neon-flow': true };
+  var LIGHT_SKINS = { 'origami-metal': true, 'editorial-cinema': true };
+  var LEGACY = {
+    obsidian: 'neon-flow',
+    nordic: 'neon-flow',
+    swiss: 'origami-metal',
+    ivory: 'editorial-cinema',
+    amber: 'editorial-cinema',
+  };
   try {
     var skin = window.localStorage.getItem('novelos-skin');
+    if (skin && LEGACY[skin]) {
+      skin = LEGACY[skin];
+      window.localStorage.setItem('novelos-skin', skin);
+    }
     if (skin && (DARK_SKINS[skin] || LIGHT_SKINS[skin])) {
       document.documentElement.setAttribute('data-skin', skin);
     }

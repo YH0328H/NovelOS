@@ -57,6 +57,9 @@ class ProviderOutput:
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 def reservation_tokens(request: GenerationRequest) -> int:
@@ -81,6 +84,9 @@ class ModelTrace:
     input_tokens: int | None
     output_tokens: int | None
     elapsed_ms: int
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 class ModelGateway:
@@ -105,4 +111,7 @@ class ModelGateway:
             output.input_tokens,
             output.output_tokens,
             int((monotonic() - started) * 1000),
+            output.cache_read_tokens,
+            output.cache_write_tokens,
+            output.reasoning_tokens,
         )

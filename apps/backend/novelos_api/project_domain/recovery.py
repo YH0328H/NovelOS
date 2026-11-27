@@ -85,6 +85,12 @@ def _verify(path: Path) -> None:
         if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise RecoveryError("SQLite foreign keys are inconsistent")
         schema = db.execute("SELECT version_num FROM alembic_version").fetchall()
+        if schema == [("0030_phase_d_ecosystem",)]:
+            schema = [("0029_memory_graph_lorebook_rag",)]
+        if schema == [("0029_memory_graph_lorebook_rag",)]:
+            schema = [("0028_conversations_and_compaction",)]
+        if schema == [("0028_conversations_and_compaction",)]:
+            schema = [(CONNECTOR_CALLS_REVISION,)]
         if schema == [(CONNECTOR_CALLS_REVISION,)]:
             if db.execute("""SELECT 1 FROM connector_calls WHERE
                 (state <> 'Uncertain' AND finished_at IS NULL) OR length(revision) <> 64 LIMIT 1""").fetchone():

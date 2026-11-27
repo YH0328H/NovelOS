@@ -41,7 +41,7 @@ test('Editable target detection disables single-key shortcuts inside inputs and 
   assert.equal(isEditableTarget(null), false);
 });
 
-test('CommandRegistry exposes Cockpit actions, 5 Theme Studio skins, and @/> filters', () => {
+test('CommandRegistry exposes Cockpit actions, 3 integrated Theme Studio skins, and @/> filters', () => {
   const commands = buildBaseCommands('writing');
   const skins = filterRegistryCommands(commands, '>皮肤');
   assert.equal(skins.length, THEME_SKINS.length);
@@ -62,9 +62,10 @@ test('CommandRegistry exposes Cockpit actions, 5 Theme Studio skins, and @/> fil
 });
 
 test('Theme Studio skins and Cockpit modes cycle deterministically', () => {
-  assert.equal(THEME_SKINS.length, 5);
-  assert.equal(cycleSkin('obsidian'), 'ivory');
-  assert.equal(cycleSkin('amber'), 'obsidian');
+  assert.equal(THEME_SKINS.length, 3);
+  assert.equal(cycleSkin('origami-metal'), 'neon-flow');
+  assert.equal(cycleSkin('neon-flow'), 'editorial-cinema');
+  assert.equal(cycleSkin('editorial-cinema'), 'origami-metal');
 
   assert.equal(COCKPIT_MODES.length, 3);
   assert.equal(nextCockpitMode('plan'), 'write');

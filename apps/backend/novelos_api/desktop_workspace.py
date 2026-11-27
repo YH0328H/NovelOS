@@ -17,7 +17,7 @@ from alembic.config import Config
 from sqlalchemy import URL, text
 from sqlalchemy.orm import Session
 
-from novelos_api import connector_calls
+from novelos_api import connector_calls, creative_ecosystem, lorebook_engine
 from novelos_api.analysis_outcomes import ANALYSIS_REVISION, AnalysisOutcomes
 from novelos_api.capabilities import (
     AGENT_REVISION,
@@ -104,6 +104,67 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "model.set": (Command.CHANGE_MODEL_SETTINGS, {"baseUrl", "key", "model", "allowWork"}),
     "model.clear": (Command.CHANGE_MODEL_SETTINGS, set()),
     "model.test": (Command.TEST_MODEL, {"confirmed"}),
+    "model.presets": (Command.READ_MODEL_SETTINGS, set()),
+    "model.channelList": (Command.READ_MODEL_SETTINGS, set()),
+    "model.channelSave": (
+        Command.CHANGE_MODEL_SETTINGS,
+        {"name", "providerType", "baseUrl", "enabled", "allowWork", "cacheTemplate", "models"},
+    ),
+    "model.channelDelete": (Command.CHANGE_MODEL_SETTINGS, {"id"}),
+    "model.fetchModels": (Command.READ_MODEL_SETTINGS, {"providerType", "baseUrl"}),
+    "model.channelTest": (Command.TEST_MODEL, {"providerType", "baseUrl", "model"}),
+    "model.routingSave": (Command.CHANGE_MODEL_SETTINGS, {"role"}),
+    "chat.agents": (Command.READ_MODEL_SETTINGS, set()),
+    "chat.threadList": (Command.READ_CAPABILITY, _BRANCH),
+    "chat.threadCreate": (Command.CONSULT_SPECIALIST, {*_BRANCH, "title", "agentRole"}),
+    "chat.threadRead": (Command.READ_CAPABILITY, {*_BRANCH, "threadId"}),
+    "chat.threadDelete": (Command.CONSULT_SPECIALIST, {*_BRANCH, "threadId"}),
+    "chat.send": (Command.CONSULT_SPECIALIST, {*_BRANCH, "threadId", "content"}),
+    "chat.compact": (Command.CONSULT_SPECIALIST, {*_BRANCH, "threadId"}),
+    "chat.checkpointEdit": (
+        Command.CONSULT_SPECIALIST,
+        {*_BRANCH, "threadId", "checkpointId", "summary"},
+    ),
+    "chat.approveAction": (
+        Command.CONSULT_SPECIALIST,
+        {*_BRANCH, "threadId", "turnId", "decision"},
+    ),
+    "lorebook.list": (Command.READ_CAPABILITY, _BRANCH),
+    "lorebook.save": (Command.WRITE_CAPABILITY, {*_BRANCH, "title", "keys", "content"}),
+    "lorebook.delete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "lorebook.activate": (Command.READ_CAPABILITY, {*_BRANCH, "sampleText"}),
+    "memgraph.atomsList": (Command.READ_CAPABILITY, _BRANCH),
+    "memgraph.atomSave": (Command.WRITE_CAPABILITY, {*_BRANCH, "title", "content"}),
+    "memgraph.edgesList": (Command.READ_CAPABILITY, _BRANCH),
+    "memgraph.edgeSave": (
+        Command.WRITE_CAPABILITY,
+        {*_BRANCH, "sourceEntity", "relation", "targetEntity"},
+    ),
+    "memgraph.edgeInvalidate": (Command.WRITE_CAPABILITY, {*_BRANCH, "id", "validToChapter"}),
+    "memgraph.recall": (Command.READ_CAPABILITY, {*_BRANCH, "seedEntities", "chapterNum"}),
+    "rag.docList": (Command.READ_CAPABILITY, _BRANCH),
+    "rag.docImport": (Command.WRITE_CAPABILITY, {*_BRANCH, "filename", "contentBase64"}),
+    "rag.docDelete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "rag.search": (Command.READ_CAPABILITY, {*_BRANCH, "query"}),
+    "mcp.serverList": (Command.READ_CAPABILITY, _BRANCH),
+    "mcp.serverSave": (Command.WRITE_CAPABILITY, {*_BRANCH, "name", "transport"}),
+    "mcp.serverDelete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "mcp.serverInspect": (Command.READ_CAPABILITY, {*_BRANCH, "id"}),
+    "braindump.generate": (Command.CONSULT_SPECIALIST, {*_BRANCH, "rawIdea"}),
+    "braindump.adopt": (Command.WRITE_CAPABILITY, {*_BRANCH, "items"}),
+    "timeline.swimlane": (Command.READ_CAPABILITY, _BRANCH),
+    "timeline.saveBeat": (Command.WRITE_CAPABILITY, {*_BRANCH, "title"}),
+    "timeline.deleteBeat": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "cowork.listMounts": (Command.READ_CAPABILITY, _BRANCH),
+    "cowork.mount": (Command.WRITE_CAPABILITY, {*_BRANCH, "directoryPath"}),
+    "cowork.unmount": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "cowork.scan": (Command.READ_CAPABILITY, {*_BRANCH, "id"}),
+    "cowork.export": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "cowork.import": (Command.WRITE_CAPABILITY, {*_BRANCH, "id", "filenames"}),
+    "skills.list": (Command.READ_CAPABILITY, _BRANCH),
+    "skills.importMarkdown": (Command.WRITE_CAPABILITY, {*_BRANCH, "markdown"}),
+    "skills.exportMarkdown": (Command.READ_CAPABILITY, {*_BRANCH, "id"}),
+    "skills.delete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
     "backup.list": (Command.LIST_BACKUPS, set()),
     "backup.create": (Command.CREATE_BACKUP, set()),
     "backup.restore": (Command.RESTORE_BACKUP, {"id", "confirmed"}),
@@ -373,6 +434,64 @@ class WorkspaceCall:
             optional = {"review"}
         if self.op == "model.localSave":
             optional = {"reviewModel"}
+        if self.op == "model.channelSave":
+            optional = {"id", "key", "allowLanHttp", "tokenLimitField", "jsonMode", "defaultModel"}
+        if self.op == "model.fetchModels":
+            optional = {"channelId", "key", "allowLanHttp"}
+        if self.op == "model.channelTest":
+            optional = {
+                "channelId",
+                "key",
+                "allowLanHttp",
+                "cacheTemplate",
+                "tokenLimitField",
+                "jsonMode",
+            }
+        if self.op == "model.routingSave":
+            optional = {"channelId", "model"}
+        if self.op == "chat.threadCreate":
+            optional = {"permissions", "contextLimit"}
+        if self.op == "chat.send":
+            optional = {"citations"}
+        if self.op == "chat.compact":
+            optional = {"keepRecent"}
+        if self.op == "chat.approveAction":
+            optional = {"note", "editedText"}
+        if self.op == "lorebook.save":
+            optional = {
+                "id",
+                "secondaryKeys",
+                "logic",
+                "scanDepth",
+                "recursiveEnabled",
+                "priority",
+                "tokenBudget",
+                "enabled",
+            }
+        if self.op == "lorebook.activate":
+            optional = {"totalBudget"}
+        if self.op == "memgraph.atomsList":
+            optional = {"tier"}
+        if self.op == "memgraph.atomSave":
+            optional = {"id", "tier", "tags", "linkedIds", "chapterNum", "status"}
+        if self.op == "memgraph.edgesList":
+            optional = {"chapterNum"}
+        if self.op == "memgraph.edgeSave":
+            optional = {"id", "validFromChapter", "validToChapter", "evidence", "status"}
+        if self.op == "memgraph.recall":
+            optional = {"maxHops"}
+        if self.op == "rag.search":
+            optional = {"topK"}
+        if self.op == "mcp.serverSave":
+            optional = {"id", "command", "args", "env", "endpoint", "headers", "readOnlyOnly", "enabled"}
+        if self.op == "braindump.generate":
+            optional = {"targets", "modelRole"}
+        if self.op == "timeline.saveBeat":
+            optional = {"id", "trackId", "trackName", "trackColor", "chapterIndex", "actLabel", "summary", "tension", "status"}
+        if self.op == "cowork.mount":
+            optional = {"label"}
+        if self.op == "skills.importMarkdown":
+            optional = {"id"}
         if self.op == "proposal.create":
             optional = {"expected"}
         if self.op == "workflow.start":
@@ -1630,7 +1749,7 @@ def open_workspace(profile: Path, author: UUID, generation: UUID | None = None) 
             file = new / DATABASE
             config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
             config.cmd_opts = type("Options", (), {"x": [f"db={_url(file)}"]})()
-            migration.upgrade(config, connector_calls.CONNECTOR_CALLS_REVISION)
+            migration.upgrade(config, creative_ecosystem.PHASE_D_REVISION)
             db = Database(_url(file))
             try:
                 with db.engine.begin() as connection:
@@ -1678,7 +1797,8 @@ def open_workspace(profile: Path, author: UUID, generation: UUID | None = None) 
                 PREVIEW_HISTORY_REVISION,
                 SCOPED_POLICY_REVISION,
                 AGENT_POLICY_REVISION,
-                connector_calls.CONNECTOR_CALLS_REVISION,
+                lorebook_engine.PHASE_C_REVISION,
+                creative_ecosystem.PHASE_D_REVISION,
             ) or connection.execute(text("SELECT id FROM authors")).scalars().all() != [
                 str(author)
             ]:

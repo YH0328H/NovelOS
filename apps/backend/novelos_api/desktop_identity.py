@@ -23,8 +23,15 @@ from novelos_api.chapter_context import context_cache, default_cache_capacity
 from novelos_api.chapter_writer import WRITER_CONTEXT_BUDGET, parse_task_style
 from novelos_api.command_overview import overview
 from novelos_api.connector_calls import AlreadySubmitted
+from novelos_api.conversations import BUILTIN_AGENTS, ConversationService
 from novelos_api.core.database import Database
 from novelos_api.core.local_secret import protect, unprotect
+from novelos_api.creative_ecosystem import (
+    BraindumpService,
+    CoworkSyncService,
+    SkillMarkdownService,
+    SwimlaneTimelineService,
+)
 from novelos_api.desktop_recovery import ensure_current, manage_backup
 from novelos_api.desktop_workspace import (
     WorkspaceCall,
@@ -33,7 +40,20 @@ from novelos_api.desktop_workspace import (
     _integer,
     open_workspace,
 )
+from novelos_api.lorebook_engine import LorebookService
 from novelos_api.mcp_catalog import CatalogUnavailable, ToolChanged
+from novelos_api.mcp_runtime import McpServerService
+from novelos_api.model_channels import (
+    CACHE_TEMPLATE_DESCRIPTIONS,
+    PROVIDER_PRESETS,
+    VALID_CACHE_TEMPLATES,
+    VALID_PROVIDER_TYPES,
+    VALID_ROUTING_ROLES,
+    ChannelConfig,
+    ChannelProvider,
+    fetch_channel_models,
+    validate_channel_url,
+)
 from novelos_api.model_gateway import ModelError, ModelGateway
 from novelos_api.ollama_provider import OllamaProvider, installed_models
 from novelos_api.preview_jobs import ModelBusy, PreviewJobs
@@ -52,6 +72,7 @@ from novelos_api.project_domain.sqlite_store import SQLiteProjectStorage
 from novelos_api.remote_model import RemoteProvider
 from novelos_api.specialist_context import specialist_snapshot
 from novelos_api.story_agents import SPECIALISTS
+from novelos_api.temporal_memory import DocumentRagService, MemoryGraphService
 from novelos_api.workflow_packs import resolve_plan
 from novelos_api.workflow_plan import (
     ANALYSIS_DEFINITION,
@@ -108,6 +129,25 @@ class Profile:
                 for column in db.execute("PRAGMA table_info(local_model_preference)")
             ):
                 db.execute("ALTER TABLE local_model_preference ADD COLUMN review_model TEXT")
+            db.execute("""CREATE TABLE IF NOT EXISTS model_channels (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                provider_type TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                encrypted_key BLOB,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                allow_work INTEGER NOT NULL DEFAULT 1,
+                allow_lan_http INTEGER NOT NULL DEFAULT 0,
+                cache_template TEXT NOT NULL DEFAULT 'auto',
+                token_limit_field TEXT NOT NULL DEFAULT 'max_completion_tokens',
+                json_mode INTEGER NOT NULL DEFAULT 1,
+                models_json TEXT NOT NULL DEFAULT '[]',
+                default_model TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS model_routing (
+                role TEXT PRIMARY KEY,
+                channel_id TEXT NOT NULL,
+                model TEXT NOT NULL)""")
             row = db.execute("SELECT author FROM profile WHERE slot=1").fetchone()
             self.author = UUID(row[0])
 
@@ -228,6 +268,159 @@ class Profile:
         with self._open() as db:
             db.execute("DELETE FROM remote_credential WHERE slot=1")
 
+    def _channel_scope(self, channel_id: str) -> bytes:
+        return b"NovelOS:model-channel:v1:" + self.author.bytes + b":" + channel_id.encode("ascii")
+
+    @staticmethod
+    def _row_to_channel(row: tuple[Any, ...]) -> ChannelConfig:
+        models = json.loads(row[11]) if isinstance(row[11], str) else []
+        return ChannelConfig(
+            id=str(row[0]),
+            name=str(row[1]),
+            provider_type=str(row[2]),
+            base_url=str(row[3]),
+            enabled=bool(row[5]),
+            allow_work=bool(row[6]),
+            allow_lan_http=bool(row[7]),
+            cache_template=str(row[8]),
+            token_limit_field=str(row[9]),
+            json_mode=bool(row[10]),
+            models=tuple(str(m) for m in models if isinstance(m, str)),
+            default_model=str(row[12] or ""),
+            has_key=row[4] is not None and len(row[4]) > 0,
+            updated_at=str(row[13]),
+        )
+
+    def list_channels(self) -> list[ChannelConfig]:
+        with self._open() as db:
+            rows = db.execute(
+                """SELECT id,name,provider_type,base_url,encrypted_key,enabled,allow_work,
+                allow_lan_http,cache_template,token_limit_field,json_mode,models_json,
+                default_model,updated_at FROM model_channels ORDER BY updated_at DESC, name ASC"""
+            ).fetchall()
+        return [self._row_to_channel(r) for r in rows]
+
+    def get_channel(self, channel_id: str) -> ChannelConfig | None:
+        with self._open() as db:
+            row = db.execute(
+                """SELECT id,name,provider_type,base_url,encrypted_key,enabled,allow_work,
+                allow_lan_http,cache_template,token_limit_field,json_mode,models_json,
+                default_model,updated_at FROM model_channels WHERE id=?""",
+                (channel_id,),
+            ).fetchone()
+        return self._row_to_channel(row) if row else None
+
+    def channel_secret(self, channel_id: str) -> str:
+        with self._open() as db:
+            row = db.execute(
+                "SELECT encrypted_key FROM model_channels WHERE id=?", (channel_id,)
+            ).fetchone()
+        if row is None or row[0] is None:
+            return ""
+        try:
+            return unprotect(row[0], self._channel_scope(channel_id)).decode("utf-8")
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            raise Unavailable() from exc
+
+    def save_channel(self, data: dict[str, Any]) -> ChannelConfig:
+        raw_id = data.get("id")
+        channel_id = str(raw_id).strip() if isinstance(raw_id, str) and raw_id.strip() else str(uuid4())
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", channel_id):
+            raise ValueError("Invalid channel id")
+        name = str(data.get("name", "")).strip()
+        if not 1 <= len(name) <= 120:
+            raise ValueError("Invalid channel name")
+        provider_type = str(data.get("providerType", ""))
+        if provider_type not in VALID_PROVIDER_TYPES:
+            raise ValueError("Invalid provider type")
+        allow_lan_http = bool(data.get("allowLanHttp", False))
+        base_url = str(data.get("baseUrl", "")).strip()
+        validate_channel_url(base_url, allow_lan_http=allow_lan_http)
+        cache_template = str(data.get("cacheTemplate", "auto"))
+        if cache_template not in VALID_CACHE_TEMPLATES:
+            raise ValueError("Invalid cache template")
+        token_limit_field = str(data.get("tokenLimitField", "max_completion_tokens"))
+        if token_limit_field not in ("max_completion_tokens", "max_tokens"):
+            raise ValueError("Invalid token limit field")
+        json_mode = bool(data.get("jsonMode", True))
+        enabled = bool(data.get("enabled", True))
+        allow_work = bool(data.get("allowWork", True))
+        raw_models = data.get("models")
+        if not isinstance(raw_models, list):
+            raise TypeError("Invalid models list")
+        models = [m.strip() for m in raw_models if isinstance(m, str) and m.strip()][:200]
+        default_model = str(data.get("defaultModel") or (models[0] if models else "")).strip()
+        raw_key = data.get("key")
+        now = datetime.now(UTC).isoformat()
+        with self._open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT encrypted_key FROM model_channels WHERE id=?", (channel_id,)
+            ).fetchone()
+            if isinstance(raw_key, str) and raw_key.strip():
+                blob: bytes | None = protect(raw_key.strip().encode("utf-8"), self._channel_scope(channel_id))
+            elif existing is not None:
+                blob = existing[0]
+            else:
+                blob = None
+            db.execute(
+                """INSERT OR REPLACE INTO model_channels
+                (id,name,provider_type,base_url,encrypted_key,enabled,allow_work,allow_lan_http,
+                 cache_template,token_limit_field,json_mode,models_json,default_model,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    channel_id,
+                    name,
+                    provider_type,
+                    base_url,
+                    blob,
+                    1 if enabled else 0,
+                    1 if allow_work else 0,
+                    1 if allow_lan_http else 0,
+                    cache_template,
+                    token_limit_field,
+                    1 if json_mode else 0,
+                    json.dumps(models, ensure_ascii=False),
+                    default_model,
+                    now,
+                ),
+            )
+        saved = self.get_channel(channel_id)
+        assert saved is not None
+        return saved
+
+    def delete_channel(self, channel_id: str) -> None:
+        with self._open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM model_routing WHERE channel_id=?", (channel_id,))
+            db.execute("DELETE FROM model_channels WHERE id=?", (channel_id,))
+
+    def list_routing(self) -> dict[str, dict[str, str]]:
+        with self._open() as db:
+            rows = db.execute("SELECT role, channel_id, model FROM model_routing").fetchall()
+        return {str(r[0]): {"channelId": str(r[1]), "model": str(r[2])} for r in rows}
+
+    def save_routing(
+        self, role: str, channel_id: str | None, model: str | None
+    ) -> dict[str, dict[str, str]]:
+        if role not in VALID_ROUTING_ROLES:
+            raise ValueError("Invalid routing role")
+        with self._open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not channel_id or not model:
+                db.execute("DELETE FROM model_routing WHERE role=?", (role,))
+            else:
+                exists = db.execute(
+                    "SELECT 1 FROM model_channels WHERE id=?", (channel_id,)
+                ).fetchone()
+                if exists is None:
+                    raise NotFound()
+                db.execute(
+                    "INSERT OR REPLACE INTO model_routing(role,channel_id,model) VALUES (?,?,?)",
+                    (role, channel_id, model.strip()),
+                )
+        return self.list_routing()
+
 
 @dataclass(frozen=True, slots=True)
 class _Lease:
@@ -341,11 +534,33 @@ class DesktopSessions:
             raise ModelError("MODEL_REMOTE_DISABLED")
         return ModelGateway(settings.reviewer() if review else settings)
 
+    def channel_provider(self, role: str) -> ChannelProvider | None:
+        routing = self.profile.list_routing()
+        entry = routing.get(role) or routing.get("writer")
+        if entry is None:
+            return None
+        ch = self.profile.get_channel(entry["channelId"])
+        if ch is None or not ch.enabled:
+            return None
+        if not ch.allow_work:
+            raise ModelError("MODEL_REMOTE_DISABLED")
+        secret = self.profile.channel_secret(ch.id)
+        return ChannelProvider(ch, secret, entry["model"], cache_key=f"novelos:{role}")
+
+    def channel_gateway(self, role: str) -> ModelGateway | None:
+        provider = self.channel_provider(role)
+        return ModelGateway(provider) if provider is not None else None
+
     def selected_gateway(self, lease: UUID, *, review: bool = False) -> ModelGateway | None:
         remote = self.remote_gateway(lease, review=review)
+        if remote is not None:
+            return remote
+        routed = self.channel_gateway("reviewer" if review else "writer")
+        if routed is not None:
+            return routed
         _, primary, reviewer = self._local_model
         model = (reviewer if review else None) or primary
-        return remote or (ModelGateway(OllamaProvider(model)) if model else None)
+        return ModelGateway(OllamaProvider(model)) if model else None
 
     def model_authorization(self, window: str, lease: UUID) -> Callable[[], bool]:
         settings = self._remote.get(lease)
@@ -371,6 +586,58 @@ class DesktopSessions:
     def model_settings(self, lease: UUID, call: WorkspaceCall) -> object:
         r = call.request
         settings = self._remote.get(lease)
+        if call.op == "model.presets":
+            return {"presets": PROVIDER_PRESETS, "cacheTemplates": CACHE_TEMPLATE_DESCRIPTIONS}
+        if call.op == "model.channelList":
+            return {
+                "channels": [ch.to_public() for ch in self.profile.list_channels()],
+                "routing": self.profile.list_routing(),
+            }
+        if call.op == "model.channelSave":
+            return self.profile.save_channel(r).to_public()
+        if call.op == "model.channelDelete":
+            self.profile.delete_channel(str(r["id"]))
+            return None
+        if call.op == "model.fetchModels":
+            cid = r.get("channelId")
+            key = str(r.get("key") or "").strip()
+            if not key and isinstance(cid, str) and cid:
+                key = self.profile.channel_secret(cid)
+            models = fetch_channel_models(
+                str(r["providerType"]),
+                str(r["baseUrl"]),
+                key,
+                allow_lan_http=bool(r.get("allowLanHttp", False)),
+            )
+            return {"models": models}
+        if call.op == "model.channelTest":
+            cid = r.get("channelId")
+            key = str(r.get("key") or "").strip()
+            if not key and isinstance(cid, str) and cid:
+                key = self.profile.channel_secret(cid)
+            temp_cfg = ChannelConfig(
+                id=str(cid or "temp"),
+                name="test",
+                provider_type=str(r["providerType"]),
+                base_url=str(r["baseUrl"]),
+                enabled=True,
+                allow_work=True,
+                allow_lan_http=bool(r.get("allowLanHttp", False)),
+                cache_template=str(r.get("cacheTemplate", "auto")),
+                token_limit_field=str(r.get("tokenLimitField", "max_completion_tokens")),
+                json_mode=bool(r.get("jsonMode", True)),
+                models=(str(r["model"]),),
+                default_model=str(r["model"]),
+                has_key=bool(key),
+                updated_at="",
+            )
+            return ChannelProvider(temp_cfg, key, str(r["model"])).test()
+        if call.op == "model.routingSave":
+            return self.profile.save_routing(
+                str(r["role"]),
+                str(r["channelId"]) if r.get("channelId") else None,
+                str(r["model"]) if r.get("model") else None,
+            )
         if call.op == "model.localDiscover":
             try:
                 return {"models": installed_models()}
@@ -828,6 +1095,9 @@ def _request(
             call = WorkspaceCall(message["request"])
             principal = sessions.authorize_workspace(window, token, call)
             lease = sessions.preview_lease(window, token)
+            if call.op == "chat.agents":
+                principal.require(call.grant)
+                return {"ok": True, "data": BUILTIN_AGENTS}
             if call.op.startswith("model."):
                 principal.require(call.grant)
                 return {"ok": True, "data": sessions.model_settings(lease, call)}
@@ -861,6 +1131,212 @@ def _request(
             try:
                 if call.op == "runtime.overview":
                     return {"ok": True, "data": overview(db, principal, sessions.workflows.owner)}
+                if call.op.startswith("lorebook."):
+                    lb = LorebookService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "lorebook.list":
+                        return {"ok": True, "data": lb.list_entries()}
+                    if call.op == "lorebook.save":
+                        return {"ok": True, "data": lb.save_entry(req)}
+                    if call.op == "lorebook.delete":
+                        lb.delete_entry(str(req["id"]))
+                        return {"ok": True, "data": None}
+                    if call.op == "lorebook.activate":
+                        return {
+                            "ok": True,
+                            "data": lb.simulate_activation(
+                                str(req["sampleText"]),
+                                total_budget=int(req.get("totalBudget", 4096)),
+                            ),
+                        }
+                if call.op.startswith("memgraph."):
+                    mg = MemoryGraphService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "memgraph.atomsList":
+                        return {"ok": True, "data": mg.list_atoms(req.get("tier"))}
+                    if call.op == "memgraph.atomSave":
+                        return {"ok": True, "data": mg.save_atom(req)}
+                    if call.op == "memgraph.edgesList":
+                        ch_num = req.get("chapterNum")
+                        return {
+                            "ok": True,
+                            "data": mg.list_edges(int(ch_num) if ch_num is not None else None),
+                        }
+                    if call.op == "memgraph.edgeSave":
+                        return {"ok": True, "data": mg.save_edge(req)}
+                    if call.op == "memgraph.edgeInvalidate":
+                        return {
+                            "ok": True,
+                            "data": mg.invalidate_edge(str(req["id"]), int(req["validToChapter"])),
+                        }
+                    if call.op == "memgraph.recall":
+                        return {
+                            "ok": True,
+                            "data": mg.multihop_recall(
+                                [str(x) for x in req["seedEntities"]],
+                                chapter_num=int(req["chapterNum"]),
+                                max_hops=int(req.get("maxHops", 2)),
+                            ),
+                        }
+                if call.op.startswith("rag."):
+                    rag = DocumentRagService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "rag.docList":
+                        return {"ok": True, "data": rag.list_documents()}
+                    if call.op == "rag.docImport":
+                        return {
+                            "ok": True,
+                            "data": rag.import_document(
+                                str(req["filename"]), str(req["contentBase64"])
+                            ),
+                        }
+                    if call.op == "rag.docDelete":
+                        rag.delete_document(str(req["id"]))
+                        return {"ok": True, "data": None}
+                    if call.op == "rag.search":
+                        return {
+                            "ok": True,
+                            "data": rag.search(str(req["query"]), top_k=int(req.get("topK", 8))),
+                        }
+                if call.op.startswith("mcp."):
+                    ms = McpServerService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "mcp.serverList":
+                        return {"ok": True, "data": ms.list_servers()}
+                    if call.op == "mcp.serverSave":
+                        return {"ok": True, "data": ms.save_server(req)}
+                    if call.op == "mcp.serverDelete":
+                        ms.delete_server(str(req["id"]))
+                        return {"ok": True, "data": None}
+                    if call.op == "mcp.serverInspect":
+                        return {"ok": True, "data": ms.inspect_server(str(req["id"]))}
+                if call.op.startswith("braindump."):
+                    bd = BraindumpService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "braindump.generate":
+                        role = str(req.get("modelRole") or "writer")
+                        provider = sessions.channel_provider(role)
+                        return {
+                            "ok": True,
+                            "data": bd.generate(
+                                str(req["rawIdea"]),
+                                targets=req.get("targets"),
+                                provider=provider,
+                            ),
+                        }
+                    if call.op == "braindump.adopt":
+                        return {"ok": True, "data": bd.adopt(list(req["items"]))}
+                if call.op.startswith("timeline."):
+                    tl = SwimlaneTimelineService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "timeline.swimlane":
+                        return {"ok": True, "data": tl.list_swimlane()}
+                    if call.op == "timeline.saveBeat":
+                        return {"ok": True, "data": tl.save_beat(req)}
+                    if call.op == "timeline.deleteBeat":
+                        tl.delete_beat(str(req["id"]))
+                        return {"ok": True, "data": None}
+                if call.op.startswith("cowork."):
+                    cw = CoworkSyncService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "cowork.listMounts":
+                        return {"ok": True, "data": cw.list_mounts()}
+                    if call.op == "cowork.mount":
+                        return {
+                            "ok": True,
+                            "data": cw.mount(str(req.get("label") or ""), str(req["directoryPath"])),
+                        }
+                    if call.op == "cowork.unmount":
+                        cw.unmount(str(req["id"]))
+                        return {"ok": True, "data": None}
+                    if call.op == "cowork.scan":
+                        return {"ok": True, "data": cw.scan(str(req["id"]))}
+                    if call.op == "cowork.export":
+                        return {"ok": True, "data": cw.export_to_dir(str(req["id"]))}
+                    if call.op == "cowork.import":
+                        return {
+                            "ok": True,
+                            "data": cw.import_from_dir(
+                                str(req["id"]), [str(x) for x in req["filenames"]]
+                            ),
+                        }
+                if call.op.startswith("skills."):
+                    sk = SkillMarkdownService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "skills.list":
+                        return {"ok": True, "data": sk.list_skills()}
+                    if call.op == "skills.importMarkdown":
+                        return {
+                            "ok": True,
+                            "data": sk.import_markdown(
+                                str(req["markdown"]),
+                                skill_id=str(req["id"]) if req.get("id") else None,
+                            ),
+                        }
+                    if call.op == "skills.exportMarkdown":
+                        return {"ok": True, "data": sk.export_markdown(str(req["id"]))}
+                    if call.op == "skills.delete":
+                        sk.delete_skill(str(req["id"]))
+                        return {"ok": True, "data": None}
+                if call.op.startswith("chat."):
+                    svc = ConversationService(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "chat.threadList":
+                        return {"ok": True, "data": svc.list_threads()}
+                    if call.op == "chat.threadCreate":
+                        return {
+                            "ok": True,
+                            "data": svc.create_thread(
+                                str(req["title"]),
+                                str(req["agentRole"]),
+                                req.get("permissions"),
+                                int(req.get("contextLimit", 128_000)),
+                            ),
+                        }
+                    if call.op == "chat.threadRead":
+                        return {"ok": True, "data": svc.read_thread(str(req["threadId"]))}
+                    if call.op == "chat.threadDelete":
+                        svc.delete_thread(str(req["threadId"]))
+                        return {"ok": True, "data": None}
+                    if call.op == "chat.send":
+                        provider = sessions.channel_provider("chat")
+                        return {
+                            "ok": True,
+                            "data": svc.send_message(
+                                str(req["threadId"]),
+                                str(req["content"]),
+                                provider=provider,
+                                citations=req.get("citations"),
+                            ),
+                        }
+                    if call.op == "chat.compact":
+                        return {
+                            "ok": True,
+                            "data": svc.compact_thread(
+                                str(req["threadId"]),
+                                keep_recent=int(req.get("keepRecent", 4)),
+                            ),
+                        }
+                    if call.op == "chat.checkpointEdit":
+                        return {
+                            "ok": True,
+                            "data": svc.edit_checkpoint(
+                                str(req["threadId"]),
+                                str(req["checkpointId"]),
+                                str(req["summary"]),
+                            ),
+                        }
+                    if call.op == "chat.approveAction":
+                        return {
+                            "ok": True,
+                            "data": svc.resolve_approval(
+                                str(req["threadId"]),
+                                str(req["turnId"]),
+                                str(req["decision"]),
+                                note=str(req.get("note", "")),
+                                edited_text=req.get("editedText"),
+                            ),
+                        }
                 if call.op in (
                     "workflow.list",
                     "workflow.analysisList",

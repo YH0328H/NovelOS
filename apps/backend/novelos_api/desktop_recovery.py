@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from novelos_api.connector_calls import CONNECTOR_CALLS_REVISION
 from novelos_api.core.local_paths import native_path, readonly_sqlite_uri
+from novelos_api.creative_ecosystem import PHASE_D_REVISION
 from novelos_api.desktop_workspace import WorkspaceCall, open_workspace
 from novelos_api.project_domain.model import NotFound, Principal, Unavailable
 from novelos_api.project_domain.recovery import DATABASE, backup, restore
@@ -45,7 +45,7 @@ def ensure_current(
         raise Unavailable()
     with closing(sqlite3.connect(readonly_sqlite_uri(live / DATABASE), uri=True)) as prior:
         if prior.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            CONNECTOR_CALLS_REVISION,
+            PHASE_D_REVISION,
         ):
             return generation
     destination = uuid4()
