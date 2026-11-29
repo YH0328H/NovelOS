@@ -1,3 +1,4 @@
+import { FormCard, ConfirmButton, useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type {
   Blueprint,
@@ -144,6 +145,7 @@ function BlueprintHistory({ scope, head }: { scope: Scope; head: Blueprint }) {
 }
 
 export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly: boolean }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const { projectId, branchId } = scope;
   const [items, setItems] = useState<BlueprintSummary[]>([]);
   const [entry, setEntry] = useState<Blueprint>();
@@ -272,6 +274,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
       className="blueprint-workspace"
       data-unsaved-work={unsaved || undefined}
     >
+      {renderConfirmation(busy)}
       <h2>创意蓝图</h2>
       {error && <p role="alert">{error}</p>}
       {previewModel && <p role="status">模型建议，未保存：{previewModel}</p>}
@@ -315,20 +318,18 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
           </button>
         )}
         {entry && target && !readOnly && entry.status !== 'ARCHIVED' && (
-          <button
-            type="button"
+          <ConfirmButton
             disabled={busy}
-            onClick={() => {
-              if (!window.confirm('归档此蓝图？归档后只能查看，历史版本将保留。')) return;
+            label={'归档蓝图'}
+            message={'归档此蓝图？归档后只能查看，历史版本将保留。'}
+            onConfirm={() => {
               void run(() =>
                 mutate(['archive', target], (commandId) =>
                   workspace('blueprint.archive', { ...target, commandId, confirmed: true }),
                 ),
               );
             }}
-          >
-            归档蓝图
-          </button>
+          />
         )}
       </div>
       {entry && entry.version > 1 && (
@@ -392,20 +393,22 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                     all.map((value, i) => (i === index ? { ...value, ...update } : value)),
                   );
                 return (
-                  <fieldset
+                  <FormCard
+                    heading={
+                      <>
+                        意图 {index + 1} ·{' '}
+                        <span className={`intent-badge intent-${item.classification}`}>
+                          {classes[item.classification]}
+                        </span>
+                      </>
+                    }
                     key={index}
-                    disabled={writeDisabled}
                     className={`intent-fieldset intent-${item.classification}`}
                   >
-                    <legend>
-                      意图 {index + 1} ·{' '}
-                      <span className={`intent-badge intent-${item.classification}`}>
-                        {classes[item.classification]}
-                      </span>
-                    </legend>
                     <label>
                       分类
                       <select
+                        disabled={writeDisabled}
                         value={item.classification}
                         onChange={(event) => {
                           const classification = event.currentTarget
@@ -421,7 +424,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                         }}
                       >
                         {Object.entries(classes).map(([key, label]) => (
-                          <option key={key} value={key}>
+                          <option disabled={writeDisabled} key={key} value={key}>
                             {label}
                           </option>
                         ))}
@@ -430,6 +433,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                     <label>
                       原文摘录
                       <textarea
+                        disabled={writeDisabled}
                         rows={2}
                         required
                         maxLength={8192}
@@ -444,6 +448,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       <label>
                         推断或问题
                         <textarea
+                          disabled={writeDisabled}
                           rows={2}
                           required
                           maxLength={8192}
@@ -454,12 +459,12 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                     )}
                     <button
                       type="button"
-                      disabled={intents.length < 2}
+                      disabled={writeDisabled || intents.length < 2}
                       onClick={() => setIntents((all) => all.filter((_, i) => i !== index))}
                     >
                       移除此条意图
                     </button>
-                  </fieldset>
+                  </FormCard>
                 );
               })}
               <div className="work-row">
@@ -547,11 +552,11 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       all.map((value, i) => (i === index ? { ...value, ...update } : value)),
                     );
                   return (
-                    <fieldset key={index} disabled={writeDisabled}>
-                      <legend>方向 {index + 1}</legend>
+                    <FormCard heading={<>方向 {index + 1}</>} key={index}>
                       <label>
                         方向名称
                         <input
+                          disabled={writeDisabled}
                           required
                           maxLength={160}
                           value={item.title}
@@ -561,6 +566,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       <label>
                         核心设想
                         <textarea
+                          disabled={writeDisabled}
                           required
                           maxLength={8192}
                           rows={2}
@@ -571,6 +577,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       <label>
                         叙事潜力
                         <textarea
+                          disabled={writeDisabled}
                           required
                           maxLength={8192}
                           rows={2}
@@ -581,6 +588,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       <label>
                         主要风险
                         <textarea
+                          disabled={writeDisabled}
                           required
                           rows={2}
                           value={item.risks.join('\n')}
@@ -592,6 +600,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       <label>
                         待确认问题
                         <textarea
+                          disabled={writeDisabled}
                           rows={2}
                           value={item.questions.join('\n')}
                           onChange={(event) =>
@@ -603,6 +612,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                         {entry.intents.map(({ id, input }) => (
                           <label key={id}>
                             <input
+                              disabled={writeDisabled}
                               type="checkbox"
                               checked={item.intent_ids.includes(id)}
                               onChange={(event) =>
@@ -622,13 +632,14 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       </div>
                       {index >= 2 && (
                         <button
+                          disabled={writeDisabled}
                           type="button"
                           onClick={() => setDirections((all) => all.filter((_, i) => i !== index))}
                         >
                           移除此方向
                         </button>
                       )}
-                    </fieldset>
+                    </FormCard>
                   );
                 })}
                 <div className="work-row">
@@ -753,23 +764,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                 ))}
               </ol>
               {!readOnly && (
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!window.confirm('确认此创意蓝图？这不会修改正史。')) return;
-                    void run(() =>
-                      mutate(['confirm', target, selected, text], (commandId) =>
-                        workspace('blueprint.confirm', {
-                          ...target,
-                          commandId,
-                          selected,
-                          text,
-                          confirmed: true,
-                        }),
-                      ),
-                    );
-                  }}
-                >
+                <form onSubmit={(event) => event.preventDefault()}>
                   <div className="work-row">
                     <span className="workbench-pill">
                       已选 {selected.length} 个方向{selected.length > 1 ? '（将组合确认）' : ''}
@@ -788,9 +783,15 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                                 : ''),
                           )
                           .join('\n\n');
-                        if (text.trim() && !window.confirm('用所选方向组合内容覆盖当前确认正文？'))
-                          return;
-                        setText(composed);
+
+                        confirmAction(
+                          Boolean(text.trim()),
+                          '用所选方向组合内容覆盖当前确认正文？',
+                          () => {
+                            setText(composed);
+                          },
+                          '确认替换',
+                        );
                       }}
                     >
                       按所选方向填充确认正文
@@ -807,7 +808,24 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                       onChange={(event) => setText(event.currentTarget.value)}
                     />
                   </label>
-                  <button disabled={busy || !selected.length || !text.trim()}>确认所选方向</button>
+                  <ConfirmButton
+                    disabled={busy || !selected.length || !text.trim()}
+                    label={'确认所选方向'}
+                    message={'确认此创意蓝图？这不会修改正史。'}
+                    onConfirm={() => {
+                      void run(() =>
+                        mutate(['confirm', target, selected, text], (commandId) =>
+                          workspace('blueprint.confirm', {
+                            ...target,
+                            commandId,
+                            selected,
+                            text,
+                            confirmed: true,
+                          }),
+                        ),
+                      );
+                    }}
+                  />
                 </form>
               )}
             </section>
@@ -870,12 +888,12 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                   ))}
                 </select>
               </label>
-              <button
-                type="button"
+              <ConfirmButton
                 disabled={busy || !replacement}
-                onClick={() => {
-                  if (!replacement || !window.confirm('用所选蓝图取代当前蓝图？旧蓝图会保留。'))
-                    return;
+                label={'确认取代'}
+                message={'用所选蓝图取代当前蓝图？旧蓝图会保留。'}
+                onConfirm={() => {
+                  if (!replacement) return;
                   const next = {
                     replacementId: replacement.id,
                     replacementVersion: replacement.version,
@@ -891,9 +909,7 @@ export function CreativeBlueprints({ scope, readOnly }: { scope: Scope; readOnly
                     ),
                   );
                 }}
-              >
-                确认取代
-              </button>
+              />
             </div>
           )}
         </>

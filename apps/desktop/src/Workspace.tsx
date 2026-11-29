@@ -15,8 +15,6 @@ import { BrandLedgerMark } from './NarrativeIcons';
 import { GO_SHORTCUTS, isEditableTarget, isImeComposing } from './ui/commands';
 import { GoalBar } from './ui/GoalBar';
 import {
-  ChevronDown,
-  ChevronRight,
   Clock,
   GitBranch,
   MessageSquareLock,
@@ -113,9 +111,8 @@ import {
 } from './workspace-export';
 import {
   linkedTab,
-  navigationGroupFor,
-  navigationGroups,
   navigationLabel,
+  primaryNavHubs,
   type RecordTarget,
   type WorkspacePage,
 } from './workspace-navigation';
@@ -144,12 +141,13 @@ export function Workspace({
   workflowId?: string;
 }) {
   const visible = page !== 'overview';
-  const activeGroup = navigationGroupFor(page);
+  const activeGroup = primaryNavHubs.find(
+    (hub) => hub.route === page || hub.children.includes(page),
+  );
 
   // Cockpit Chrome State
   const [logoFailed, setLogoFailed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [systemExpanded, setSystemExpanded] = useState(true);
   const [agentView, setAgentView] = useState<'chat' | 'batch'>('chat');
   const [overviewMode, setOverviewMode] = useState<'director' | 'spatial'>('director');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -215,8 +213,7 @@ export function Workspace({
   // Sync mode indicator with route changes
   useEffect(() => {
     setMode(routeToMode(page));
-    if (activeGroup.collapsible) setSystemExpanded(true);
-  }, [page, activeGroup.collapsible]);
+  }, [page]);
 
   // Sync native window title
   useEffect(() => {
@@ -688,32 +685,23 @@ export function Workspace({
         )}
 
         <nav className="sidebar-nav" aria-label="主导航">
-          {navigationGroups.map((group) => {
-            const isCollapsible = Boolean(group.collapsible) && !sidebarCollapsed;
-            const expanded = !isCollapsible || systemExpanded;
+          {primaryNavHubs.map((hub) => {
+            const isActive = hub === activeGroup;
             return (
-              <div className="nav-group" key={group.id}>
-                {!sidebarCollapsed &&
-                  (isCollapsible ? (
-                    <button
-                      type="button"
-                      className="nav-group-toggle"
-                      aria-expanded={expanded}
-                      onClick={() => setSystemExpanded((v) => !v)}
-                    >
-                      {expanded ? (
-                        <ChevronDown size={12} strokeWidth={1.7} aria-hidden="true" />
-                      ) : (
-                        <ChevronRight size={12} strokeWidth={1.7} aria-hidden="true" />
-                      )}
-                      <span>{group.label}</span>
-                    </button>
-                  ) : (
-                    <div className="nav-group-label">{group.label}</div>
-                  ))}
-                {expanded && (
-                  <div className="nav-group-items">
-                    {group.items.map((id) => {
+              <div className="nav-group" key={hub.route}>
+                <a
+                  className={isActive ? 'nav-item active' : 'nav-item'}
+                  href={`#/${hub.route}`}
+                  aria-current={page === hub.route ? 'page' : undefined}
+                  aria-label={hub.label}
+                  title={sidebarCollapsed ? hub.label : undefined}
+                >
+                  <RouteIcon page={hub.route} size={15} className="nav-item-icon" />
+                  {!sidebarCollapsed && <span className="nav-text">{hub.label}</span>}
+                </a>
+                {isActive && !sidebarCollapsed && (
+                  <div className="work-row" style={{ flexWrap: 'wrap', gap: 4, paddingInline: 8 }}>
+                    {hub.children.map((id) => {
                       const label = navigationLabel(id);
                       const isCurrent = page === id;
                       const badge =
@@ -723,16 +711,12 @@ export function Workspace({
                       return (
                         <a
                           aria-current={isCurrent ? 'page' : undefined}
-                          className={isCurrent ? 'nav-item active' : 'nav-item'}
+                          className={isCurrent ? 'swiss-btn is-primary' : 'swiss-btn'}
                           href={`#/${id}`}
                           key={id}
-                          title={sidebarCollapsed ? `${group.label} · ${label}` : undefined}
                         >
-                          <RouteIcon page={id} size={15} className="nav-item-icon" />
-                          {!sidebarCollapsed && <span className="nav-text">{label}</span>}
-                          {!sidebarCollapsed && badge !== undefined && (
-                            <span className="nav-badge">{badge}</span>
-                          )}
+                          <span>{label}</span>
+                          {badge !== undefined && <span className="nav-badge">{badge}</span>}
                         </a>
                       );
                     })}
@@ -749,7 +733,7 @@ export function Workspace({
         <header className="topbar">
           <div className="topbar-left">
             <nav className="topbar-breadcrumb" aria-label="当前位置">
-              <span className="topbar-group-label">{activeGroup.label}</span>
+              <span className="topbar-group-label">{activeGroup?.label}</span>
               <span className="topbar-sep" aria-hidden="true">
                 /
               </span>

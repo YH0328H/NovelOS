@@ -447,6 +447,7 @@ class DesktopSessions:
         self._remote: dict[UUID, RemoteProvider] = {}
         self._saved_remote_leases: set[UUID] = set()
         self.previews = PreviewJobs()
+        self._preview_branch: tuple[str, str, str] | None = None
         self.workflows = WorkflowExecutor()
         self._local_model = profile.local_model()
         context_cache.configure(profile.cache_preference()[1])
@@ -732,11 +733,12 @@ class DesktopSessions:
         self, window: str, lease: UUID, call: WorkspaceCall, actor: Principal, db: Database
     ) -> object:
         store = WorkflowStore(db, actor, call.grant)
+        branch_key = (str(db.engine.url), store.scope["project"], store.scope["branch"])
         op, r = call.op, call.request
         if op == "workflow.analysisList":
             return store.list_analysis(None if r["after"] is None else _id(r["after"]))
         if op in ("workflow.list", "workflow.read"):
-            owner, pending = self.workflows.dispatch_snapshot(str(db.engine.url))
+            owner, pending = self.workflows.dispatch_snapshot(branch_key[0], branch_key)
 
             def dispatch(item):
                 if item["state"] == "Queued":
@@ -957,11 +959,11 @@ class DesktopSessions:
                 }
                 if amended["tokens"] > 262144 or amended["seconds"] > 600:
                     raise ValueError("Workflow budget amendment exceeds allowed limits")
-            state = store.control(run, command, action, self.workflows.owner, budget=amended)
+            state = store.control(run, command, action, self.workflows.owner_for(branch_key), budget=amended)
             if state != "Queued":
                 self.workflows.drop_pending((str(db.engine.url), run))
                 return {"id": run, "state": state}
-            item = store.read(run, self.workflows.owner)
+            item = store.read(run, self.workflows.owner_for(branch_key))
             definition = item["definition"]
             specialist_review = any(step["id"] == "specialist_assess" for step in item["plan"])
             chapter, version, request = (
@@ -1051,11 +1053,17 @@ class DesktopSessions:
                 worker_db.close()
                 raise
 
+        def slot_busy() -> bool:
+            preview = self.previews.busy
+            return (preview and self._preview_branch == branch_key) or not self.workflows.available(
+                branch_key, preview_active=preview
+            )
+
         started = self.workflows.schedule(
             (url, run),
             launch,
             authorized,
-            lambda: self.previews.busy,
+            slot_busy,
             priority=priority,
         )
         return {"id": run, "state": "Running" if started else "Queued"}
@@ -1194,7 +1202,16 @@ def _request(
             db = open_workspace(sessions.profile.root, principal.author_id, generation)
             try:
                 if call.op == "runtime.overview":
-                    return {"ok": True, "data": overview(db, principal, sessions.workflows.owner)}
+                    # The legacy projection accepts one owner. Merge the live branch rows
+                    # so a second worker isn't reported as an interrupted run.
+                    owners = sessions.workflows.active_owners
+                    summaries = overview(db, principal, owners.pop() if owners else None)
+                    by_branch = {(r["projectId"], r["branchId"]): r for r in summaries}
+                    for owner in owners:
+                        for row in overview(db, principal, owner):
+                            if row["running"]:
+                                by_branch[row["projectId"], row["branchId"]].update(row)
+                    return {"ok": True, "data": summaries}
                 if call.op == "writer.ghostComplete":
                     return {"ok": True, "data": _ghost_complete(sessions, db, principal, call)}
                 if call.op.startswith("lorebook."):
@@ -1475,28 +1492,27 @@ def _request(
                 if call.is_preview:
                     with sessions.workflows.model_slot:
                         start = call.op.endswith("Start") or call.op == "advisor.start"
-                        if start and (
-                            sessions.workflows.owner is not None or sessions.workflows.has_pending
-                        ):
+                        branch_key = (str(db.engine.url), str(call.grant.project_id), str(call.grant.branch_id))
+                        if start and not sessions.workflows.available(branch_key):
                             raise ModelBusy()
-                        return {
-                            "ok": True,
-                            "data": call.preview(
-                                principal,
-                                db,
-                                lease,
-                                sessions.previews,
-                                sessions.selected_gateway(lease) if start else None,
-                                authorized=sessions.model_authorization(window, lease),
-                                review_gateway=sessions.selected_gateway(lease, review=True)
-                                if call.op == "story.continuityStart"
-                                or (
-                                    call.op == "agent.previewStart"
-                                    and call.request.get("evaluate") is True
-                                )
-                                else None,
-                            ),
-                        }
+                        preview_result = call.preview(
+                            principal,
+                            db,
+                            lease,
+                            sessions.previews,
+                            sessions.selected_gateway(lease) if start else None,
+                            authorized=sessions.model_authorization(window, lease),
+                            review_gateway=sessions.selected_gateway(lease, review=True)
+                            if call.op == "story.continuityStart"
+                            or (
+                                call.op == "agent.previewStart"
+                                and call.request.get("evaluate") is True
+                            )
+                            else None,
+                        )
+                        if start:
+                            sessions._preview_branch = branch_key
+                        return {"ok": True, "data": preview_result}
                 manager = ProjectStateManager(SQLiteProjectStorage(db))
                 return {
                     "ok": True,

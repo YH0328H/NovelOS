@@ -1,3 +1,4 @@
+import { useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type {
   KnowledgeMember,
@@ -50,6 +51,7 @@ const conflictKey = ({
 }) => `${existing.id}:${existing.version}:${incoming.version}`;
 
 export function KnowledgePacks({ scope, readOnly }: { scope: Scope; readOnly: boolean }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [packs, setPacks] = useState<KnowledgePackSummary[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [current, setCurrent] = useState<KnowledgePack>();
@@ -107,20 +109,26 @@ export function KnowledgePacks({ scope, readOnly }: { scope: Scope; readOnly: bo
   }
 
   function select(item?: KnowledgePackSummary) {
-    if (dirty && !window.confirm('放弃未保存的知识包修改？')) return;
-    void run(async () => {
-      const pack =
-        item &&
-        (await workspace('knowledge.read', { ...scope, id: item.id, version: item.version }));
-      setCurrent(pack);
-      setDraft(fields(pack));
-      setHistory(undefined);
-      setEvidence(undefined);
-      setDerivatives(undefined);
-      setMergeSource('');
-      setMergePack(undefined);
-      setMergeChoices({});
-    });
+    confirmAction(
+      Boolean(dirty),
+      '放弃未保存的知识包修改？',
+      () => {
+        void run(async () => {
+          const pack =
+            item &&
+            (await workspace('knowledge.read', { ...scope, id: item.id, version: item.version }));
+          setCurrent(pack);
+          setDraft(fields(pack));
+          setHistory(undefined);
+          setEvidence(undefined);
+          setDerivatives(undefined);
+          setMergeSource('');
+          setMergePack(undefined);
+          setMergeChoices({});
+        });
+      },
+      '确认放弃',
+    );
   }
 
   async function search(more = false) {
@@ -179,6 +187,7 @@ export function KnowledgePacks({ scope, readOnly }: { scope: Scope; readOnly: bo
 
   return (
     <section aria-label="知识包" aria-busy={busy} data-unsaved-work={dirty || undefined}>
+      {renderConfirmation(busy)}
       <h2>知识包</h2>
       {busy && <p role="status">正在读取或保存知识包…</p>}
       {error && <p role="alert">{error}</p>}

@@ -761,9 +761,11 @@ class WorkflowStore:
 
 
 class WorkflowExecutor:
-    def __init__(self) -> None:
-        self._active: Thread | None = None
-        self._owner: str | None = None
+    def __init__(self, max_concurrent: int = 3) -> None:
+        if type(max_concurrent) is not int or max_concurrent < 1:
+            raise ValueError("Expected a positive workflow concurrency limit")
+        self._max_concurrent = max_concurrent
+        self._active: dict[tuple[str, str, str], str] = {}
         self.model_slot = RLock()
         self._pending: dict[
             tuple[str, str], tuple[int, Callable[[], None], Callable[[], bool], Callable[[], bool]]
@@ -772,16 +774,30 @@ class WorkflowExecutor:
 
     @property
     def owner(self) -> str | None:
-        return self._owner if self._active is not None and self._active.is_alive() else None
+        with self.model_slot:
+            return next(iter(self._active.values()), None)
+
+    @property
+    def active_owners(self) -> set[str]:
+        with self.model_slot:
+            return set(self._active.values())
+
+    def owner_for(self, branch: tuple[str, str, str]) -> str | None:
+        with self.model_slot:
+            return self._active.get(branch)
+
+    def available(self, branch: tuple[str, str, str], *, preview_active: bool = False) -> bool:
+        with self.model_slot:
+            return branch not in self._active and len(self._active) + preview_active < self._max_concurrent
 
     @property
     def has_pending(self) -> bool:
         with self.model_slot:
             return any(check() for _, _, check, _ in self._pending.values())
 
-    def dispatch_snapshot(self, database: str) -> tuple[str | None, frozenset[str]]:
+    def dispatch_snapshot(self, database: str, branch: tuple[str, str, str] | None = None) -> tuple[str | None, frozenset[str]]:
         with self.model_slot:
-            return self.owner, frozenset(
+            return (self.owner_for(branch) if branch else self.owner), frozenset(
                 run
                 for (url, run), (_, _, check, _) in self._pending.items()
                 if url == database and check()
@@ -798,7 +814,7 @@ class WorkflowExecutor:
     ) -> bool:
         rank = PRIORITIES[priority]
         with self.model_slot:
-            if not self._pending and self.owner is None and not preview_busy():
+            if not self._pending and len(self._active) < self._max_concurrent and not preview_busy():
                 launch()
                 return True
             if key not in self._pending and len(self._pending) >= 32:
@@ -825,13 +841,18 @@ class WorkflowExecutor:
                     self._scheduler = None
                     return
                 # Dict iteration order preserves FIFO for equal priorities.
-                key, (_, launch, _, busy) = max(self._pending.items(), key=lambda item: item[1][0])
-                if self.owner is None and not busy():
+                eligible = (
+                    (key, entry) for key, entry in self._pending.items() if not entry[3]()
+                )
+                next_job = max(eligible, key=lambda item: item[1][0], default=None)
+                if len(self._active) < self._max_concurrent and next_job is not None:
+                    key, (_, launch, _, _) = next_job
                     del self._pending[key]
                     try:
                         launch()
                     except Exception:  # noqa: BLE001 - The persisted queue is recoverable from the UI.
                         _LOG.warning("A queued workflow could not claim its execution slot")
+                    continue
             sleep(0.2)
 
     def start(
@@ -846,8 +867,7 @@ class WorkflowExecutor:
         review_context: Callable,
         reviewer: ModelGateway | None = None,
     ) -> None:
-        if self.owner is not None:
-            raise ModelBusy()
+        branch = (str(store.db.engine.url), store.scope["project"], store.scope["branch"])
         owner = str(uuid4())
         with store.transaction() as session:
             row = store._get(session, run)
@@ -855,7 +875,6 @@ class WorkflowExecutor:
                 raise Conflict()
             plan, _ = resolve_plan(session, store.scope, definition)
             request = store._effective_request(session, row)
-        store.claim(run, owner)
         analysis_only = is_analysis_plan(plan)
         specialist = is_specialist_plan(plan)
 
@@ -1086,11 +1105,23 @@ class WorkflowExecutor:
                     outputs[step.id] = result
                     index += 1
             finally:
-                store.db.close()
+                try:
+                    store.db.close()
+                finally:
+                    with self.model_slot:
+                        del self._active[branch]
 
-        self._owner = owner
-        self._active = Thread(target=execute, name="novelos-chapter-workflow", daemon=True)
-        self._active.start()
+        with self.model_slot:
+            if not self.available(branch):
+                raise ModelBusy()
+            store.claim(run, owner)
+            self._active[branch] = owner
+            try:
+                Thread(target=execute, name="novelos-chapter-workflow", daemon=True).start()
+            except RuntimeError:
+                del self._active[branch]
+                store.pause_if_owned(run, owner)
+                raise
 
 
 def saved_manuscript(

@@ -64,6 +64,22 @@ export function navigationLabel(page: WorkspacePage): string {
   return navigation.find(([id]) => id === page)?.[1] ?? page;
 }
 
+export const primaryNavHubs: readonly {
+  route: WorkspacePage;
+  label: string;
+  children: readonly WorkspacePage[];
+}[] = [
+  { route: 'overview', label: '总导演对话', children: ['projects', 'agents'] },
+  { route: 'writing', label: '写作台', children: ['outcomes', 'studio'] },
+  { route: 'timeline', label: '故事与泳道', children: ['plot', 'characters', 'world', 'research'] },
+  {
+    route: 'memory',
+    label: '记忆与工具',
+    children: ['extensions', 'approvals', 'command', 'advisor'],
+  },
+  { route: 'settings', label: '设置', children: ['style', 'backups'] },
+];
+
 export function navigationGroupFor(page: WorkspacePage): NavigationGroup {
   return navigationGroups.find((group) => group.items.includes(page)) ?? navigationGroups[0];
 }

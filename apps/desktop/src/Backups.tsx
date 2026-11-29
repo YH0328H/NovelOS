@@ -1,3 +1,4 @@
+import { ConfirmButton } from './ui/ConfirmPopover';
 import { useEffect, useState } from 'react';
 import type { DesktopOperations } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
@@ -68,23 +69,18 @@ export function Backups({ canRestore, onRestore }: { canRestore: boolean; onRest
           <li key={id}>
             <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
             <span>{id.slice(0, 8)}</span>
-            <button
+            <ConfirmButton
               disabled={busy || !canRestore}
-              onClick={() => {
-                if (
-                  !window.confirm(
-                    '从此备份恢复整个作品库？当前作品库会保留，并另外创建一份安全备份。',
-                  )
-                )
-                  return;
+              danger
+              label={'恢复此备份'}
+              message={'从此备份恢复整个作品库？当前作品库会保留，并另外创建一份安全备份。'}
+              onConfirm={() => {
                 void run(async () => {
                   await workspace('backup.restore', { id, confirmed: true });
                   onRestore();
                 });
               }}
-            >
-              恢复此备份
-            </button>
+            />
           </li>
         ))}
       </ul>

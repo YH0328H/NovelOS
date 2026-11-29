@@ -1,3 +1,4 @@
+import { useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useState } from 'react';
 import type { WorkflowBudget } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
@@ -33,6 +34,7 @@ function BudgetLimit({
   readOnly: boolean;
   projectId?: string;
 }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [saved, setSaved] = useState<WorkflowBudget>();
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(true);
@@ -95,6 +97,7 @@ function BudgetLimit({
         void save();
       }}
     >
+      {renderConfirmation(busy)}
       <h3>{title}</h3>
       {saved && (
         <p>
@@ -119,11 +122,17 @@ function BudgetLimit({
           type="button"
           disabled={busy}
           onClick={() => {
-            if (dirty && !window.confirm('放弃未保存的预算修改？')) return;
-            setBusy(true);
-            setStatus('');
-            setError('');
-            setRefresh((revision) => revision + 1);
+            confirmAction(
+              Boolean(dirty),
+              '放弃未保存的预算修改？',
+              () => {
+                setBusy(true);
+                setStatus('');
+                setError('');
+                setRefresh((revision) => revision + 1);
+              },
+              '确认放弃',
+            );
           }}
         >
           刷新

@@ -5,11 +5,15 @@ import { ArtifactCanvas, type ChatArtifact } from './ArtifactCanvas';
 import { ConfirmButton } from './ConfirmPopover';
 import {
   ChatModeControl,
+  ComposerContextChips,
+  ComposerContextPicker,
+  explainComposerError,
   DirectorReview,
   handleChatModeKey,
   PlanHistory,
   StreamingAssistant,
   type ChatMode,
+  useComposerContext,
   useDirectorReview,
 } from './DirectorHomeChat';
 import { Bot, Check, FileText, Layers, Plus, Sparkles } from './icons';
@@ -61,6 +65,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
   const { preview, run } = useWorkspaceStream();
   const scopeKey = scope ? `${scope.projectId}/${scope.branchId}` : undefined;
   const target = `${scopeKey}/${activeThreadId}`;
+  const context = useComposerContext(scope, target);
   const currentTarget = useRef(target);
   const { history, review, record, planningBrief } = useDirectorReview(
     scopeKey ? target : undefined,
@@ -245,16 +250,20 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
     setSending(true);
     setError('');
     try {
+      const turns = detail?.thread.id === activeThreadId ? detail?.turns : undefined;
+      const attachedBrief = await context.attach(planningBrief(brief), 7800, turns);
+      if (currentTarget.current !== target) return;
       const result = await run('director.dispatch', {
         ...scope,
-        brief: planningBrief(brief),
-        threadId: activeThreadId ?? undefined,
+        brief: attachedBrief.content,
+        threadId: attachedBrief.hasReferences ? undefined : (activeThreadId ?? undefined),
       });
       if (currentTarget.current !== target) return;
       record(target, result, planning ? text : undefined);
+      context.clear();
       if (planning) setInput('');
     } catch (cause) {
-      if (currentTarget.current === target) setError(explain(cause));
+      if (currentTarget.current === target) setError(explainComposerError(cause));
     } finally {
       setSending(false);
     }
@@ -277,13 +286,16 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
     setError('');
     setInput('');
     try {
+      const { content } = await context.attach(text);
+      if (currentTarget.current !== target) return;
       const updated = await run('chat.send', {
         ...scope,
         threadId: activeThreadId,
-        content: text,
+        content,
       });
       if (currentTarget.current !== target) return;
       setDetail(updated);
+      context.clear();
       setThreads((prev) => prev.map((t) => (t.id === updated.thread.id ? updated.thread : t)));
       const lastTurn = updated.turns[updated.turns.length - 1];
       if (lastTurn && lastTurn.artifacts.length > 0) {
@@ -293,7 +305,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
     } catch (cause) {
       if (currentTarget.current !== target) return;
       setInput(text);
-      setError(explain(cause));
+      setError(explainComposerError(cause));
     } finally {
       setSending(false);
     }
@@ -679,6 +691,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
               />
             )}
             <footer className="chat-composer">
+              <ComposerContextChips context={context} disabled={sending} />
               <textarea
                 ref={inputRef}
                 rows={3}
@@ -697,6 +710,13 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                     ? '输入规划问题（Ctrl+Enter 发送）…'
                     : '向专家发送消息（Ctrl+Enter 发送；/compact 压缩）…'
                 }
+              />
+              <ComposerContextPicker
+                key={target}
+                scope={scope}
+                input={input}
+                context={context}
+                disabled={sending || (mode === 'act' && readOnly)}
               />
               <div className="chat-composer-bar">
                 <ChatModeControl mode={mode} setMode={setMode} disabled={sending} />

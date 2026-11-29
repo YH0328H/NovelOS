@@ -1,3 +1,4 @@
+import { ConfirmButton, FormCard, useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type {
   DesktopOperations,
@@ -124,6 +125,7 @@ function RunRestrictions({
   readOnly: boolean;
   terminal: boolean;
 }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const { projectId, branchId, runId } = scope;
   const [rules, setRules] = useState<DesktopOperations['workflow.scopedRestrictionsRead'][1]>();
   const [level, setLevel] = useState<ScopedRestrictionLevel>('task');
@@ -174,6 +176,7 @@ function RunRestrictions({
 
   return (
     <details>
+      {renderConfirmation(busy)}
       <summary>工作流与任务权限</summary>
       <form
         data-unsaved-work={dirty || undefined}
@@ -188,10 +191,16 @@ function RunRestrictions({
           type="button"
           disabled={busy || (!rules && !error)}
           onClick={() => {
-            if (dirty && !window.confirm('放弃未保存的权限修改？')) return;
-            setRules(undefined);
-            setError('');
-            setRefresh((value) => value + 1);
+            confirmAction(
+              Boolean(dirty),
+              '放弃未保存的权限修改？',
+              () => {
+                setRules(undefined);
+                setError('');
+                setRefresh((value) => value + 1);
+              },
+              '确认放弃',
+            );
           }}
         >
           刷新权限
@@ -204,18 +213,23 @@ function RunRestrictions({
                 value={level}
                 disabled={busy}
                 onChange={(event) => {
-                  if (dirty && !window.confirm('放弃未保存的权限修改？')) return;
                   const next = event.currentTarget.value as ScopedRestrictionLevel;
-                  setLevel(next);
-                  setDraft(rules[next].denied);
+                  confirmAction(
+                    Boolean(dirty),
+                    '放弃未保存的权限修改？',
+                    () => {
+                      setLevel(next);
+                      setDraft(rules[next].denied);
+                    },
+                    '确认放弃',
+                  );
                 }}
               >
                 <option value="task">仅此任务</option>
                 <option value="workflow">当前分支的此工作流</option>
               </select>
             </label>
-            <fieldset disabled={locked || busy}>
-              <legend>禁用能力和工具</legend>
+            <FormCard heading={<>禁用能力和工具</>}>
               {workflowPermissions(plan).map((step) => {
                 const sources = (Object.keys(rules) as (keyof typeof rules)[]).filter((key) =>
                   (key === level ? draft : rules[key].denied).includes(step.capability),
@@ -223,6 +237,7 @@ function RunRestrictions({
                 return (
                   <label className="work-row" key={step.id}>
                     <input
+                      disabled={locked || busy}
                       type="checkbox"
                       checked={draft.includes(step.capability)}
                       onChange={(event) =>
@@ -240,7 +255,7 @@ function RunRestrictions({
                   </label>
                 );
               })}
-            </fieldset>
+            </FormCard>
             {!locked && <button disabled={busy || !dirty}>保存权限</button>}
           </>
         )}
@@ -276,6 +291,7 @@ export function WorkflowRuns({
   initial?: string;
   readOnly: boolean;
 }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [items, setItems] = useState<WorkflowSummary[]>([]);
   const [selected, setSelected] = useState(initial ?? '');
   const [detail, setDetail] = useState<WorkflowDetail>();
@@ -312,7 +328,6 @@ export function WorkflowRuns({
 
   async function control(action: WorkflowAction, budget?: { tokens: number; seconds: number }) {
     if (busy || !detail || detail.id !== selected) return;
-    if (action === 'cancel' && !window.confirm('取消此工作流？')) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -353,6 +368,7 @@ export function WorkflowRuns({
     detail?.state === 'Failed' && detail.attempts.at(-1)?.error === 'WORKFLOW_BUDGET';
   return (
     <section ref={panel} aria-label="工作流任务">
+      {renderConfirmation(busy)}
       <h2>工作流任务</h2>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -363,15 +379,18 @@ export function WorkflowRuns({
           <select
             value={selected}
             onChange={(event) => {
-              if (
-                panel.current?.querySelector('[data-unsaved-work="true"]') &&
-                !window.confirm('放弃未保存的修改？')
-              )
-                return;
-              setDetail(undefined);
-              setError('');
-              setNotice('');
-              setSelected(event.currentTarget.value);
+              const next = event.currentTarget.value;
+              confirmAction(
+                Boolean(panel.current?.querySelector('[data-unsaved-work="true"]')),
+                '放弃未保存的修改？',
+                () => {
+                  setDetail(undefined);
+                  setError('');
+                  setNotice('');
+                  setSelected(next);
+                },
+                '确认放弃',
+              );
             }}
           >
             <option value="" disabled>
@@ -652,16 +671,26 @@ export function WorkflowRuns({
                     (action !== 'retry' || !budgetExhausted) &&
                     (action !== 'resume' || detail.dispatch !== 'Scheduled'),
                 )
-                .map((action) => (
-                  <button
-                    key={action}
-                    type="button"
-                    disabled={busy || (action === 'accept' && qualityBlocked)}
-                    onClick={() => void control(action)}
-                  >
-                    {actionLabels[action]}
-                  </button>
-                ))}
+                .map((action) =>
+                  action === 'cancel' ? (
+                    <ConfirmButton
+                      key={`${detail.id}:cancel`}
+                      label={actionLabels.cancel}
+                      danger
+                      disabled={busy}
+                      onConfirm={() => void control('cancel')}
+                    />
+                  ) : (
+                    <button
+                      key={action}
+                      type="button"
+                      disabled={busy || (action === 'accept' && qualityBlocked)}
+                      onClick={() => void control(action)}
+                    >
+                      {actionLabels[action]}
+                    </button>
+                  ),
+                )}
             {detail.specialistRole ? (
               detail.state === 'Completed' && (
                 <a href={`#/agents?workflow=${detail.id}`}>打开专业 Agent 结果</a>
@@ -706,11 +735,11 @@ function BudgetRetry({
         if (!busy && valid) onRetry({ tokens: Number(tokens), seconds: Number(seconds) });
       }}
     >
-      <fieldset disabled={busy}>
-        <legend>追加任务预算</legend>
+      <FormCard heading={<>追加任务预算</>}>
         <label>
           总 Token 上限
           <input
+            disabled={busy}
             type="number"
             required
             min={limits.tokens}
@@ -723,6 +752,7 @@ function BudgetRetry({
         <label>
           总时间上限（秒）
           <input
+            disabled={busy}
             type="number"
             required
             min={limits.seconds}
@@ -732,8 +762,8 @@ function BudgetRetry({
             onChange={(event) => setSeconds(event.currentTarget.value)}
           />
         </label>
-        <button disabled={!valid}>授权追加并重试</button>
-      </fieldset>
+        <button disabled={busy || !valid}>授权追加并重试</button>
+      </FormCard>
     </form>
   );
 }

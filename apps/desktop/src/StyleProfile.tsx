@@ -1,3 +1,4 @@
+import { ConfirmButton } from './ui/ConfirmPopover';
 import { useEffect, useState } from 'react';
 import type { StyleLayer, StyleRevision } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
@@ -173,16 +174,12 @@ export function StyleProfile({
               较新版本
             </button>
             {!readOnly && (
-              <button
-                type="button"
+              <ConfirmButton
                 disabled={busy || dirty || head.frozen || past.content === head.content}
-                onClick={() =>
-                  window.confirm(`将风格版本 ${past.version} 恢复为新版本？`) &&
-                  void run(() => save(past.content, false))
-                }
-              >
-                恢复为新版本
-              </button>
+                label={'恢复为新版本'}
+                message={`将风格版本 ${past.version} 恢复为新版本？`}
+                onConfirm={() => void run(() => save(past.content, false))}
+              />
             )}
           </div>
         </>
