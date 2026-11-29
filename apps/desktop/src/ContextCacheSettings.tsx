@@ -1,7 +1,9 @@
+import { useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useState } from 'react';
 import { explain, workspace } from './workspace-api';
 
 export function ContextCacheSettings() {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [saved, setSaved] = useState<{ version: number; capacity: number }>();
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(true);
@@ -60,6 +62,7 @@ export function ContextCacheSettings() {
         void save();
       }}
     >
+      {renderConfirmation(busy)}
       <h2 id="context-cache-title">章节上下文缓存</h2>
       {saved && <p>当前状态：{saved.capacity ? `已启用 · 最多 ${saved.capacity} 条` : '已关闭'}</p>}
       <label>
@@ -80,11 +83,17 @@ export function ContextCacheSettings() {
           type="button"
           disabled={busy}
           onClick={() => {
-            if (dirty && !window.confirm('放弃未保存的缓存设置？')) return;
-            setBusy(true);
-            setError('');
-            setNotice('');
-            setRefresh((value) => value + 1);
+            confirmAction(
+              Boolean(dirty),
+              '放弃未保存的缓存设置？',
+              () => {
+                setBusy(true);
+                setError('');
+                setNotice('');
+                setRefresh((value) => value + 1);
+              },
+              '确认放弃',
+            );
           }}
         >
           刷新设置

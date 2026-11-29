@@ -1,3 +1,4 @@
+import { FormCard } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type {
   CustomAgent,
@@ -438,12 +439,12 @@ export function AgentCenter({
           void generate();
         }}
       >
-        <fieldset disabled={!!edit}>
+        <FormCard heading="专业任务配置">
           <label>
             专业能力{' '}
             <select
               value={agentKey}
-              disabled={busy || readOnly}
+              disabled={!!edit || busy || readOnly}
               onChange={(event) => {
                 setAgentKey(event.currentTarget.value);
                 setId('');
@@ -451,19 +452,19 @@ export function AgentCenter({
                 setSaved(undefined);
               }}
             >
-              <optgroup label="内置 Agent">
+              <optgroup disabled={!!edit} label="内置 Agent">
                 {Object.entries(agents).map(([key, label]) => (
-                  <option key={key} value={key}>
+                  <option disabled={!!edit} key={key} value={key}>
                     {label}
                   </option>
                 ))}
               </optgroup>
               {definitions.some((item) => item.enabled) && (
-                <optgroup label="自定义 Agent">
+                <optgroup disabled={!!edit} label="自定义 Agent">
                   {definitions
                     .filter((item) => item.enabled)
                     .map((item) => (
-                      <option key={item.id} value={item.id}>
+                      <option disabled={!!edit} key={item.id} value={item.id}>
                         {item.name} · 版本 {item.version}
                       </option>
                     ))}
@@ -474,7 +475,7 @@ export function AgentCenter({
           <div className="work-row">
             <button
               type="button"
-              disabled={busy || definitionsBusy}
+              disabled={!!edit || busy || definitionsBusy}
               onClick={() => void loadDefinitions(null)}
             >
               刷新 Agent
@@ -482,7 +483,7 @@ export function AgentCenter({
             {definitionCursor && (
               <button
                 type="button"
-                disabled={busy || definitionsBusy}
+                disabled={!!edit || busy || definitionsBusy}
                 onClick={() => void loadDefinitions(definitionCursor)}
               >
                 加载更多 Agent
@@ -494,27 +495,29 @@ export function AgentCenter({
             来源档案{' '}
             <select
               value={id}
-              disabled={busy || readOnly}
+              disabled={!!edit || busy || readOnly}
               onChange={(event) => {
                 setId(event.currentTarget.value);
                 setResult(undefined);
                 setSaved(undefined);
               }}
             >
-              <option value="">选择档案</option>
+              <option disabled={!!edit} value="">
+                选择档案
+              </option>
               {eligible.map((item) => (
-                <option key={item.id} value={item.id}>
+                <option disabled={!!edit} key={item.id} value={item.id}>
                   {item.title} · 版本 {item.version}
                 </option>
               ))}
             </select>
           </label>
           <div className="work-row">
-            <button type="button" disabled={busy} onClick={() => void more(null)}>
+            <button type="button" disabled={!!edit || busy} onClick={() => void more(null)}>
               刷新档案
             </button>
             {after && (
-              <button type="button" disabled={busy} onClick={() => void more(after)}>
+              <button type="button" disabled={!!edit || busy} onClick={() => void more(after)}>
                 加载更多
               </button>
             )}
@@ -526,7 +529,7 @@ export function AgentCenter({
               maxLength={2048}
               rows={4}
               value={brief}
-              disabled={busy || readOnly}
+              disabled={!!edit || busy || readOnly}
               onChange={(event) => setBrief(event.currentTarget.value)}
             />
           </label>
@@ -536,14 +539,16 @@ export function AgentCenter({
                 创作技能{' '}
                 <select
                   value={skill?.id ?? ''}
-                  disabled={busy || skillsBusy}
+                  disabled={!!edit || busy || skillsBusy}
                   onChange={(event) => setSkillId(event.currentTarget.value)}
                 >
-                  <option value="">不使用技能</option>
+                  <option disabled={!!edit} value="">
+                    不使用技能
+                  </option>
                   {skills
                     .filter((item) => item.enabled)
                     .map((item) => (
-                      <option key={item.id} value={item.id}>
+                      <option disabled={!!edit} key={item.id} value={item.id}>
                         {item.name} · 版本 {item.version}
                       </option>
                     ))}
@@ -551,7 +556,7 @@ export function AgentCenter({
               </label>
               <button
                 type="button"
-                disabled={busy || skillsBusy}
+                disabled={!!edit || busy || skillsBusy}
                 onClick={() => void loadSkills(null)}
               >
                 读取技能
@@ -559,7 +564,7 @@ export function AgentCenter({
               {skillCursor && (
                 <button
                   type="button"
-                  disabled={busy || skillsBusy}
+                  disabled={!!edit || busy || skillsBusy}
                   onClick={() => void loadSkills(skillCursor)}
                 >
                   更多技能
@@ -574,14 +579,16 @@ export function AgentCenter({
                 研究范围{' '}
                 <select
                   value={pack?.id ?? ''}
-                  disabled={busy || packsBusy}
+                  disabled={!!edit || busy || packsBusy}
                   onChange={(event) => setPackId(event.currentTarget.value)}
                 >
-                  <option value="">自动检索当前分支</option>
+                  <option disabled={!!edit} value="">
+                    自动检索当前分支
+                  </option>
                   {packs
                     .filter((item) => item.enabled)
                     .map((item) => (
-                      <option key={item.id} value={item.id}>
+                      <option disabled={!!edit} key={item.id} value={item.id}>
                         {item.name} · 版本 {item.version}
                       </option>
                     ))}
@@ -589,7 +596,7 @@ export function AgentCenter({
               </label>
               <button
                 type="button"
-                disabled={busy || packsBusy}
+                disabled={!!edit || busy || packsBusy}
                 onClick={() => void loadPacks(null)}
               >
                 {packsBusy ? '正在读取知识包…' : packs.length ? '刷新知识包' : '读取知识包'}
@@ -597,7 +604,7 @@ export function AgentCenter({
               {packCursor && (
                 <button
                   type="button"
-                  disabled={busy || packsBusy}
+                  disabled={!!edit || busy || packsBusy}
                   onClick={() => void loadPacks(packCursor)}
                 >
                   更多知识包
@@ -609,16 +616,22 @@ export function AgentCenter({
           <label>
             执行方式{' '}
             <select
+              disabled={!!edit}
               value={durable ? 'workflow' : 'preview'}
               onChange={(event) => setDurable(event.currentTarget.value === 'workflow')}
             >
-              <option value="preview">即时查看</option>
-              <option value="workflow">可恢复任务</option>
+              <option disabled={!!edit} value="preview">
+                即时查看
+              </option>
+              <option disabled={!!edit} value="workflow">
+                可恢复任务
+              </option>
             </select>
           </label>
           {!durable && (
             <label className="work-row">
               <input
+                disabled={!!edit}
                 type="checkbox"
                 checked={evaluate}
                 onChange={(event) => setEvaluate(event.currentTarget.checked)}
@@ -632,12 +645,16 @@ export function AgentCenter({
                 工作流{' '}
                 <select
                   value={planId}
-                  disabled={!plans.length}
+                  disabled={!!edit || !plans.length}
                   onChange={(event) => setPlanId(event.currentTarget.value)}
                 >
-                  {!plans.length && <option value={planId}>等待选择工作流</option>}
+                  {!plans.length && (
+                    <option disabled={!!edit} value={planId}>
+                      等待选择工作流
+                    </option>
+                  )}
                   {plans.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
+                    <option disabled={!!edit} key={entry.id} value={entry.id}>
                       {entry.name
                         ? `${entry.name} · 版本 ${entry.version}`
                         : workflowLabel(entry.id)}
@@ -648,6 +665,7 @@ export function AgentCenter({
               <label>
                 Token 上限{' '}
                 <input
+                  disabled={!!edit}
                   type="number"
                   min={8192}
                   max={262144}
@@ -659,6 +677,7 @@ export function AgentCenter({
               <label>
                 时间上限（秒）{' '}
                 <input
+                  disabled={!!edit}
                   type="number"
                   min={5}
                   max={600}
@@ -675,7 +694,7 @@ export function AgentCenter({
               <input
                 type="checkbox"
                 checked={localStoryContext}
-                disabled={busy || readOnly}
+                disabled={!!edit || busy || readOnly}
                 onChange={(event) => setLocalStoryContext(event.currentTarget.checked)}
               />
               参考关联档案（仅本机 Ollama）
@@ -683,6 +702,7 @@ export function AgentCenter({
           )}
           <button
             disabled={
+              !!edit ||
               busy ||
               readOnly ||
               packsBusy ||
@@ -693,7 +713,7 @@ export function AgentCenter({
           >
             {durable ? '启动专业任务' : role === 'impact' ? '分析影响' : '生成建议'}
           </button>
-        </fieldset>
+        </FormCard>
       </form>
       {busy && <p role="status">正在读取或处理任务…</p>}
       {error && <p role="alert">{error}</p>}

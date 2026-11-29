@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  currentRoute,
   navigation,
   navigationGroupFor,
   navigationGroups,
   navigationLabel,
+  primaryNavHubs,
   recordHref,
   storyRoute,
   storyTarget,
@@ -25,6 +27,16 @@ test('recordHref and storyTarget round-trip scoped story and research deep links
   const researchHash = recordHref('research', target);
   assert.ok(researchHash.startsWith('#/research?'));
   assert.deepEqual(storyTarget(researchHash), target);
+});
+
+test('five sidebar hubs cover all existing hash routes without changing resolution', () => {
+  assert.deepEqual(
+    primaryNavHubs.map((hub) => hub.route),
+    ['overview', 'writing', 'timeline', 'memory', 'settings'],
+  );
+  const routes = primaryNavHubs.flatMap((hub) => [hub.route, ...hub.children]);
+  assert.deepEqual(routes.sort(), navigation.map(([route]) => route).sort());
+  for (const route of routes) assert.equal(currentRoute(`#/${route}?legacy=1`)[0], route);
 });
 
 test('storyTarget rejects malformed ids, invalid versions, and partial scope parameters', () => {

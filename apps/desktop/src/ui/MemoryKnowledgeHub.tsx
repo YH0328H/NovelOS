@@ -26,6 +26,41 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+function LoreProgressions({ scope, id }: { scope: Scope; id: string }) {
+  const [edges, setEdges] = useState<DesktopOperations['lorebook.progressions'][1]>();
+  const [error, setError] = useState('');
+  const { projectId, branchId } = scope;
+
+  useEffect(() => {
+    let current = true;
+    void workspace('lorebook.progressions', { projectId, branchId, id })
+      .then((result) => {
+        if (current) setEdges(result);
+      })
+      .catch((cause) => {
+        if (current) setError(explain(cause));
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, branchId, id]);
+
+  if (error) return <p role="alert">{error}</p>;
+  if (!edges) return <small role="status">正在读取章节演变…</small>;
+  if (!edges.length) return <small>暂无匹配的时序记录。</small>;
+  return (
+    <ol>
+      {edges.map((edge) => (
+        <li key={edge.id}>
+          第 {edge.validFromChapter} 章起：{edge.sourceEntity} {edge.relation} {edge.targetEntity}
+          {' → '}
+          {edge.validToChapter === null ? '持续有效' : `第 ${edge.validToChapter} 章失效`}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function MemoryKnowledgeHub({
   scope,
   readOnly = false,
@@ -48,9 +83,12 @@ export function MemoryKnowledgeHub({
   const [lbContent, setLbContent] = useState('');
   const [lbSample, setLbSample] = useState('');
   const [lbSim, setLbSim] = useState<LoreSim | null>(null);
+  const [savingVisibility, setSavingVisibility] = useState<string>();
+  const [openProgression, setOpenProgression] = useState<string>();
 
   // Temporal Memory & Graph state
   const [atoms, setAtoms] = useState<MemAtom[]>([]);
+  const [board, setBoard] = useState<DesktopOperations['memgraph.foreshadowingBoard'][1]>();
   const [edges, setEdges] = useState<TempEdge[]>([]);
   const [chapterFilter, setChapterFilter] = useState<string>('');
   const [atomTier, setAtomTier] = useState<'core' | 'recall' | 'archival'>('core');
@@ -89,16 +127,24 @@ export function MemoryKnowledgeHub({
         .then(setEntries)
         .catch((c) => setError(explain(c)));
     } else if (tab === 'memgraph') {
+      let current = true;
+      setBoard(undefined);
       const ch = chapterFilter.trim() ? Number(chapterFilter) : undefined;
       void Promise.all([
         workspace('memgraph.atomsList', scope),
+        workspace('memgraph.foreshadowingBoard', scope),
         workspace('memgraph.edgesList', { ...scope, ...(ch ? { chapterNum: ch } : {}) }),
       ])
-        .then(([a, e]) => {
+        .then(([a, pending, e]) => {
+          if (!current) return;
+          setBoard(pending);
           setAtoms(a);
           setEdges(e);
         })
-        .catch((c) => setError(explain(c)));
+        .catch((c) => current && setError(explain(c)));
+      return () => {
+        current = false;
+      };
     } else if (tab === 'rag') {
       void workspace('rag.docList', scope)
         .then(setDocs)
@@ -152,6 +198,33 @@ export function MemoryKnowledgeHub({
       setLbSim(res);
     } catch (c) {
       setError(explain(c));
+    }
+  }
+
+  async function toggleAiVisibility(item: LoreEntry) {
+    setSavingVisibility(item.id);
+    setError('');
+    try {
+      const saved = await workspace('lorebook.save', {
+        ...scope,
+        id: item.id,
+        title: item.title,
+        keys: item.keys,
+        secondaryKeys: item.secondaryKeys,
+        logic: item.logic,
+        scanDepth: item.scanDepth,
+        recursiveEnabled: item.recursiveEnabled,
+        priority: item.priority,
+        tokenBudget: item.tokenBudget,
+        content: item.content,
+        enabled: !item.enabled,
+      });
+      setEntries((previous) => previous.map((entry) => (entry.id === saved.id ? saved : entry)));
+      setLbSim(null);
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setSavingVisibility(undefined);
     }
   }
 
@@ -406,14 +479,21 @@ export function MemoryKnowledgeHub({
               {entries.map((item) => (
                 <div key={item.id} className="routing-item">
                   <div className="work-row" style={{ justifyContent: 'space-between' }}>
-                    <strong>
+                    <button
+                      type="button"
+                      className="swiss-btn"
+                      aria-expanded={openProgression === item.id}
+                      onClick={() =>
+                        setOpenProgression((current) => (current === item.id ? undefined : item.id))
+                      }
+                    >
                       {item.title} · [{item.logic}]
-                    </strong>
+                    </button>
                     <ConfirmButton
                       label="删除"
                       confirmLabel="确认"
                       danger
-                      disabled={readOnly}
+                      disabled={readOnly || savingVisibility === item.id}
                       onConfirm={() => {
                         void workspace('lorebook.delete', { ...scope, id: item.id }).then(() =>
                           setEntries((prev) => prev.filter((x) => x.id !== item.id)),
@@ -423,6 +503,29 @@ export function MemoryKnowledgeHub({
                   </div>
                   <small className="work-note">触发词：{item.keys.join('、')}</small>
                   <p style={{ margin: 0, fontSize: 12.5 }}>{item.content}</p>
+                  <label className="work-row">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={!item.enabled}
+                      disabled={readOnly || savingVisibility !== undefined}
+                      onChange={() => void toggleAiVisibility(item)}
+                    />
+                    <span>对 AI 隐藏（Exclude from AI）</span>
+                  </label>
+                  {!item.enabled && (
+                    <small className="work-note">仅作者可见，绝不注入 AI 上下文</small>
+                  )}
+                  {openProgression === item.id && (
+                    <section aria-label="章节演变（Progressions）">
+                      <h4>章节演变（Progressions）</h4>
+                      <LoreProgressions
+                        key={`${scope.projectId}/${scope.branchId}/${item.id}`}
+                        scope={scope}
+                        id={item.id}
+                      />
+                    </section>
+                  )}
                 </div>
               ))}
             </div>
@@ -471,6 +574,42 @@ export function MemoryKnowledgeHub({
 
       {tab === 'memgraph' && (
         <div className="channel-studio-grid">
+          <section className="channel-editor-card" style={{ gridColumn: '1 / -1' }}>
+            <h3>待办伏笔回收看板</h3>
+            {!board && !error && <small>正在读取伏笔…</small>}
+            {board?.items.length === 0 && <small>暂无待回收伏笔。</small>}
+            {board?.items.map((item) => {
+              const span = board.latestChapter - item.chapterNum;
+              return (
+                <article key={item.id} className="routing-item">
+                  <strong>{item.title}</strong>
+                  <small>
+                    第 {item.chapterNum} 章埋设 · 距今 {span} 章
+                  </small>
+                  {span >= 10 && (
+                    <strong style={{ color: 'var(--status-pending, #a15c00)' }}>
+                      超 10 章未回收
+                    </strong>
+                  )}
+                  <p>{item.content}</p>
+                  <button
+                    type="button"
+                    className="swiss-btn"
+                    disabled={readOnly}
+                    onClick={() => {
+                      sessionStorage.setItem(
+                        `foreshadowing:${scope.projectId}/${scope.branchId}`,
+                        `请把第 ${item.chapterNum} 章埋设的伏笔「${item.title}」编入下一章，安排自然回收。\n埋设内容：${item.content}`,
+                      );
+                      window.location.hash = '#/overview';
+                    }}
+                  >
+                    交给总导演编入下一章
+                  </button>
+                </article>
+              );
+            })}
+          </section>
           <section className="channel-editor-card">
             <h3>分层原子记忆（Letta / A-MEM）</h3>
             <div className="channel-form-grid">

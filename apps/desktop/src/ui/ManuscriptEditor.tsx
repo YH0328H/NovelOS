@@ -2,13 +2,14 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state';
+import { Compartment, EditorState, RangeSetBuilder, Transaction } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -27,6 +28,12 @@ import {
   type ContextEntityCard,
 } from './editor-helpers';
 import { isImeComposing } from './commands';
+import {
+  ghostController,
+  ghostTextExtension,
+  setGhostTextEffect,
+  type GhostRequest,
+} from './ghost-text-extension';
 import { BookOpen, Sparkles, X } from './icons';
 
 export type ManuscriptEditorHandle = {
@@ -44,6 +51,8 @@ type Props = {
   fallbackTextarea?: boolean;
   onChange: (nextValue: string) => void;
   onTriggerInlineAi?: () => void;
+  ghostRequest?: GhostRequest;
+  onFocusRewrite?: () => void;
 };
 
 type PopupMenuState = {
@@ -110,6 +119,8 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
     fallbackTextarea = false,
     onChange,
     onTriggerInlineAi,
+    ghostRequest,
+    onFocusRewrite,
   },
   ref,
 ) {
@@ -117,6 +128,7 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
   const viewRef = useRef<EditorView | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const readOnlyCompartment = useRef(new Compartment());
+  const ghostCompartment = useRef(new Compartment());
   const entitiesRef = useRef<readonly ContextEntityCard[]>(entities);
   const onChangeRef = useRef(onChange);
   const onInlineAiRef = useRef(onTriggerInlineAi);
@@ -213,6 +225,9 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
         ]),
+        ghostCompartment.current.of(
+          ghostRequest && !readOnly ? ghostTextExtension(ghostRequest) : [],
+        ),
         cmPlaceholder(placeholder),
         entityPlugin,
         keymap.of([
@@ -317,22 +332,29 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
     if (current !== value) {
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
+        annotations: Transaction.remote.of(true),
       });
     }
   }, [value, fallbackTextarea]);
 
-  // Sync readOnly dynamically
-  useEffect(() => {
+  // A chapter/scope change supplies a new request callback, even for identical text.
+  useLayoutEffect(() => {
     if (fallbackTextarea) return;
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: readOnlyCompartment.current.reconfigure([
-        EditorState.readOnly.of(readOnly),
-        EditorView.editable.of(!readOnly),
-      ]),
+      effects: [
+        readOnlyCompartment.current.reconfigure([
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
+        ]),
+        ghostCompartment.current.reconfigure(
+          ghostRequest && !readOnly ? ghostTextExtension(ghostRequest) : [],
+        ),
+        setGhostTextEffect.of(null),
+      ],
     });
-  }, [readOnly, fallbackTextarea]);
+  }, [readOnly, ghostRequest, fallbackTextarea]);
 
   // Refresh entity highlights when CIE context reloads
   useEffect(() => {
@@ -354,8 +376,38 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
     view.focus();
   }
 
+  function handleFocusRewrite(event: ReactKeyboardEvent) {
+    if (
+      !readOnly &&
+      onFocusRewrite &&
+      !viewRef.current?.composing &&
+      !isImeComposing(event.nativeEvent) &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'k'
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      onFocusRewrite();
+      return true;
+    }
+    return false;
+  }
+
   function handleContainerKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (isImeComposing(event)) return;
+    if (
+      viewRef.current?.compositionStarted ||
+      viewRef.current?.composing ||
+      isImeComposing(event.nativeEvent)
+    )
+      return;
+    if (
+      event.target instanceof Node &&
+      viewRef.current?.contentDOM.contains(event.target) &&
+      handleFocusRewrite(event)
+    )
+      return;
     if (menu && menuItems.length > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -375,12 +427,14 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
       }
       if (event.key === 'Escape') {
         event.preventDefault();
+        viewRef.current?.plugin(ghostController)?.dismiss();
         setMenu(null);
         return;
       }
     }
     if (event.key === 'Escape' && hoverCard) {
       event.preventDefault();
+      viewRef.current?.plugin(ghostController)?.dismiss();
       setHoverCard(null);
     }
   }
@@ -397,6 +451,7 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
           placeholder={placeholder}
           value={value}
           readOnly={readOnly}
+          onKeyDown={handleFocusRewrite}
           onChange={(event) => onChange(event.currentTarget.value)}
         />
       </label>
@@ -407,6 +462,15 @@ export const ManuscriptEditor = forwardRef<ManuscriptEditorHandle, Props>(functi
     <div
       className={`cm-manuscript-wrapper ${className}`}
       onKeyDownCapture={handleContainerKeyDown}
+      onKeyDown={(event) => {
+        // Keep composition keystrokes native while excluding the bubbling global palette shortcut.
+        if (
+          viewRef.current?.compositionStarted &&
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === 'k'
+        )
+          event.stopPropagation();
+      }}
       onMouseLeave={() => setHoverCard(null)}
     >
       <div

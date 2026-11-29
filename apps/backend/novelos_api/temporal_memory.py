@@ -10,7 +10,9 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from itertools import pairwise
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +20,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from novelos_api.core.database import Database
+from novelos_api.model_channels import ChannelProvider
+from novelos_api.model_gateway import GenerationRequest, ModelError, ModelGateway
 from novelos_api.project_domain.model import Command, Forbidden, Grant, NotFound, Principal
 
 _VALID_TIERS = frozenset({"core", "recall", "archival"})
@@ -106,6 +110,60 @@ def chunk_document_text(content: str, *, chunk_size: int = 600, overlap: int = 1
     return chunks
 
 
+_SCOPE = "author_id=:author AND project_id=:project AND branch_id=:branch"
+_ENTITY = re.compile(r"\[\[([^\[\]\n]{1,120})\]\]|「([^「」\n]{1,120})」")
+_DIGEST_FIELDS = {
+    "stateChanges": ("sourceEntity", "relation", "targetEntity", "evidence"),
+    "newForeshadowing": ("title", "detail"),
+    "resolvedForeshadowing": (),
+}
+
+
+def _local_digest(content: str) -> dict[str, Any]:
+    changes, clues = [], []
+    resolved: list[str] = []
+    for raw in re.split(r"[。！？!?；;\n]+", content):
+        sentence = raw.strip()
+        entities = list(_ENTITY.finditer(sentence))
+        names = [str(m[1] or m[2]).strip() for m in entities]
+        for i, (left, right) in enumerate(pairwise(entities)):
+            verb = sentence[left.end():right.start()].strip()
+            relation = {"在": "位于", "来到": "位于", "抵达": "位于", "拿着": "持有"}.get(verb, verb)
+            if names[i] and names[i + 1] and relation in {"位于", "持有", "状态"}:
+                changes.append({"sourceEntity": names[i], "relation": relation,
+                                "targetEntity": names[i + 1], "evidence": sentence})
+        if re.search(r"已回收|终于揭开|(?:伏笔|秘密)[已被]?揭晓", sentence):
+            resolved.extend(name for name in names if name)
+        elif re.search(r"伏笔|暗藏|秘密|失踪|约定|怀表", sentence):
+            clues.append({"title": (names[-1] if names and names[-1] else sentence)[:120], "detail": sentence})
+    return {"stateChanges": changes, "newForeshadowing": clues, "resolvedForeshadowing": resolved}
+
+
+def _extract_digest(provider: ChannelProvider | None, title: str, content: str) -> tuple[str, str, dict[str, Any]]:
+    if provider is not None and provider.allow_work:
+        try:
+            raw, _ = ModelGateway(provider).generate(GenerationRequest(
+                instruction="仅提取正文支持的状态变化、新埋伏笔及明确回收的伏笔。evidence 引用原文。只返回严格 JSON，无结果用空数组。",
+                input_text=f"{title[:120]}\n{content}", max_output_tokens=1500,
+                schema={"stateChanges": [{"sourceEntity": "人物", "relation": "位于/持有/状态", "targetEntity": "客体", "evidence": "原文短句"}],
+                        "newForeshadowing": [{"title": "伏笔标题", "detail": "埋设内容"}],
+                        "resolvedForeshadowing": ["已回收伏笔的标题关键词"]},
+            ))
+            data = json.loads(raw)
+            for key, fields in _DIGEST_FIELDS.items():
+                if not isinstance(data[key], list):
+                    raise TypeError("Expected digest array")
+                for item in data[key]:
+                    values = [item[field] for field in fields] if fields else [item]
+                    if not all(isinstance(value, str) and value.strip() for value in values):
+                        raise ValueError("Invalid digest field")
+            return provider.name, provider.model, data
+        except (ModelError, OSError, ValueError, TypeError, KeyError, RecursionError):
+            # Only extraction falls back; never retry a failed database transaction offline.
+            return "local", "deterministic", _local_digest(content)
+    return "local", "deterministic", _local_digest(content)
+
+
 class MemoryGraphService:
     """Manages Letta/A-MEM tiered atoms and Graphiti bi-temporal knowledge graph edges."""
 
@@ -161,7 +219,77 @@ class MemoryGraphService:
                 for r in rows
             ]
 
-    def save_atom(self, data: dict[str, Any]) -> dict[str, Any]:
+    def foreshadowing_board(self) -> dict[str, Any]:
+        with self.db.session() as db:
+            self._guard(db, Command.READ_CAPABILITY)
+            rows = db.execute(text(f"""SELECT id,title,content,chapter_num AS chapterNum FROM memory_atoms
+                WHERE {_SCOPE} AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value='foreshadowing:open')
+                ORDER BY chapter_num,id"""), self.scope).mappings()
+            items = [dict(row) for row in rows]
+            latest = db.scalar(text(f"""WITH drafts AS (
+                SELECT payload, row_number() OVER (PARTITION BY id ORDER BY version DESC) AS rank
+                FROM story_draft_revisions WHERE {_SCOPE})
+                SELECT max(ch) FROM (
+                    SELECT max(json_extract(payload,'$.order')) AS ch FROM drafts
+                    WHERE rank=1 AND json_extract(payload,'$.kind')='chapter'
+                    UNION ALL SELECT max(chapter_num) FROM memory_atoms WHERE {_SCOPE}
+                    UNION ALL SELECT max(coalesce(valid_to_chapter,valid_from_chapter)) FROM temporal_edges WHERE {_SCOPE}
+                )"""), self.scope)
+            return {"items": items, "latestChapter": latest or 1}
+
+    def digest_chapter(self, *, chapter_num: int, chapter_title: str, content: str,
+                       provider: ChannelProvider | None = None) -> dict[str, Any]:
+        if type(chapter_num) is not int or chapter_num < 1 or not isinstance(content, str) or not content.strip():
+            raise ValueError("Expected a positive chapter number and nonempty manuscript")
+        if not isinstance(chapter_title, str):
+            raise TypeError("Invalid chapter title")
+        with self.db.session() as db:
+            self._guard(db, Command.WRITE_CAPABILITY)
+        name, model, digest = _extract_digest(provider, chapter_title, content.strip()[:12000])
+        created = ended = opened = resolved = 0
+        with self.db.session() as db:
+            db.execute(text("BEGIN IMMEDIATE"))
+            self._guard(db, Command.WRITE_CAPABILITY)
+            params = {**self.scope, "ch": chapter_num}
+            for change in digest["stateChanges"]:
+                source, relation, target = (change[k].strip()[:120] for k in _DIGEST_FIELDS["stateChanges"][:3])
+                rows = db.execute(text(f"""SELECT id,target_entity,valid_from_chapter,status FROM temporal_edges
+                    WHERE {_SCOPE} AND source_entity=:source AND relation=:rel AND valid_to_chapter IS NULL"""),
+                    {**params, "source": source, "rel": relation}).mappings().all()
+                if any(r["valid_from_chapter"] > chapter_num or
+                       (r["status"] == "protected" and r["target_entity"] != target) for r in rows):
+                    continue
+                for row in rows:
+                    if row["target_entity"] != target:
+                        self.invalidate_edge(row["id"], valid_to_chapter=chapter_num, session=db)
+                        ended += 1
+                if not any(r["target_entity"] == target for r in rows):
+                    self.save_edge({"sourceEntity": source, "relation": relation, "targetEntity": target,
+                                    "evidence": change["evidence"], "validFromChapter": chapter_num,
+                                    "status": "provisional"}, session=db)
+                    created += 1
+            for clue in digest["newForeshadowing"]:
+                title = clue["title"].strip()[:120]
+                exists = db.scalar(text(f"""SELECT 1 FROM memory_atoms WHERE {_SCOPE} AND title=:title AND chapter_num=:ch
+                    AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value IN ('foreshadowing:open','foreshadowing:resolved'))"""),
+                    {**params, "title": title})
+                if not exists:
+                    self.save_atom({"title": title, "content": clue["detail"].strip()[:8000], "tier": "recall",
+                                    "chapterNum": chapter_num, "tags": ["foreshadowing:open"], "status": "provisional"}, session=db)
+                    opened += 1
+            for keyword in digest["resolvedForeshadowing"]:
+                result = db.execute(text(f"""UPDATE memory_atoms SET tags_json=:tags,updated_at=:now
+                    WHERE {_SCOPE} AND status='provisional' AND chapter_num<=:ch AND instr(title,:keyword)>0
+                    AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value='foreshadowing:open') RETURNING id"""),
+                    {**params, "keyword": keyword.strip(), "now": datetime.now(UTC).isoformat(),
+                     "tags": json.dumps(["foreshadowing:resolved", f"resolved_ch:{chapter_num}"])})
+                resolved += len(result.all())
+            db.commit()
+        return {"provider": name, "model": model, "createdEdges": created, "invalidatedEdges": ended,
+                "newForeshadowingCount": opened, "resolvedForeshadowingCount": resolved,
+                "summary": f"新增状态边 {created} 条，结束旧边 {ended} 条；新埋伏笔 {opened} 条，回收 {resolved} 条。"}
+
+    def save_atom(self, data: dict[str, Any], *, session: Session | None = None) -> dict[str, Any]:
         raw_id = data.get("id")
         aid = str(raw_id).strip() if isinstance(raw_id, str) and raw_id.strip() else str(uuid4())
         tier = str(data.get("tier", "core"))
@@ -178,7 +306,7 @@ class MemoryGraphService:
         if status not in _VALID_STATUS:
             raise ValueError("Invalid memory status")
         now = datetime.now(UTC).isoformat()
-        with self.db.session() as db:
+        with nullcontext(session) if session is not None else self.db.session() as db:
             self._guard(db, Command.WRITE_CAPABILITY)
             db.execute(
                 text(
@@ -200,7 +328,8 @@ class MemoryGraphService:
                     "now": now,
                 },
             )
-            db.commit()
+            if session is None:
+                db.commit()
         return {
             "id": aid,
             "tier": tier,
@@ -228,7 +357,7 @@ class MemoryGraphService:
             rows = db.execute(text(sql), params).mappings()
             return [self._edge_view(dict(r)) for r in rows]
 
-    def save_edge(self, data: dict[str, Any]) -> dict[str, Any]:
+    def save_edge(self, data: dict[str, Any], *, session: Session | None = None) -> dict[str, Any]:
         raw_id = data.get("id")
         eid = str(raw_id).strip() if isinstance(raw_id, str) and raw_id.strip() else str(uuid4())
         src = str(data.get("sourceEntity", "")).strip()
@@ -246,7 +375,7 @@ class MemoryGraphService:
         if status not in _VALID_STATUS:
             raise ValueError("Invalid edge status")
         now = datetime.now(UTC).isoformat()
-        with self.db.session() as db:
+        with nullcontext(session) if session is not None else self.db.session() as db:
             self._guard(db, Command.WRITE_CAPABILITY)
             db.execute(
                 text(
@@ -268,7 +397,8 @@ class MemoryGraphService:
                     "now": now,
                 },
             )
-            db.commit()
+            if session is None:
+                db.commit()
         return {
             "id": eid,
             "sourceEntity": src[:120],
@@ -281,10 +411,10 @@ class MemoryGraphService:
             "updatedAt": now,
         }
 
-    def invalidate_edge(self, edge_id: str, valid_to_chapter: int) -> dict[str, Any]:
+    def invalidate_edge(self, edge_id: str, valid_to_chapter: int, *, session: Session | None = None) -> dict[str, Any]:
         """End-date a temporal edge without deleting historical truth (Graphiti pattern)."""
         now = datetime.now(UTC).isoformat()
-        with self.db.session() as db:
+        with nullcontext(session) if session is not None else self.db.session() as db:
             self._guard(db, Command.WRITE_CAPABILITY)
             row = (
                 db.execute(
@@ -306,11 +436,12 @@ class MemoryGraphService:
             db.execute(
                 text(
                     """UPDATE temporal_edges SET valid_to_chapter=:vt, updated_at=:now
-                    WHERE author_id=:author AND id=:id"""
+                    WHERE author_id=:author AND project_id=:project AND branch_id=:branch AND id=:id"""
                 ),
-                {"vt": valid_to_chapter, "now": now, "author": self.scope["author"], "id": edge_id},
+                {**self.scope, "vt": valid_to_chapter, "now": now, "id": edge_id},
             )
-            db.commit()
+            if session is None:
+                db.commit()
             updated = dict(row)
             updated["valid_to_chapter"] = valid_to_chapter
             updated["updated_at"] = now

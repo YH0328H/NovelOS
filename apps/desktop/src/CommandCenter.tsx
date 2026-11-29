@@ -1,3 +1,4 @@
+import { FormCard, useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import { Approvals } from './Approvals';
 import type {
@@ -164,6 +165,7 @@ export function CommandCenter({
   readOnly: boolean;
   workflowId?: string;
 }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [diagnosticMode, setDiagnosticMode] = useState(false);
   const [view, setView] = useState<
     'tasks' | 'agents' | 'capabilities' | 'contexts' | 'performance' | 'budgets' | 'approvals'
@@ -173,12 +175,15 @@ export function CommandCenter({
   const content = useRef<HTMLElement>(null);
   function openView(next: typeof view) {
     if (next === view) return;
-    if (
-      content.current?.querySelector('[data-unsaved-work="true"]') &&
-      !window.confirm('放弃未保存的预算修改？')
-    )
-      return;
-    setView(next);
+
+    confirmAction(
+      Boolean(content.current?.querySelector('[data-unsaved-work="true"]')),
+      '放弃未保存的预算修改？',
+      () => {
+        setView(next);
+      },
+      '确认放弃',
+    );
   }
   const scopeKey = `${scope.projectId}:${scope.branchId}`;
   const authorViews: readonly [typeof view, string][] = [
@@ -203,6 +208,7 @@ export function CommandCenter({
       className="glass-surface-card"
       style={{ display: 'grid', gap: 14 }}
     >
+      {renderConfirmation()}
       <div
         className="work-row"
         style={{
@@ -466,6 +472,7 @@ function RestrictionsEditor({
   items: DesktopOperations['runtime.capabilities'][1];
   readOnly: boolean;
 }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [rules, setRules] = useState<WorkflowRestrictions>();
   const [level, setLevel] = useState<RestrictionLevel>('branch');
   const [draft, setDraft] = useState<string[]>([]);
@@ -518,6 +525,7 @@ function RestrictionsEditor({
         void save();
       }}
     >
+      {renderConfirmation(busy)}
       <h3>模型能力权限</h3>
       {error && <p role="alert">{error}</p>}
       {!rules && !error && <p role="status">正在读取权限…</p>}
@@ -525,10 +533,16 @@ function RestrictionsEditor({
         type="button"
         disabled={busy || (!rules && !error)}
         onClick={() => {
-          if (dirty && !window.confirm('放弃未保存的权限修改？')) return;
-          setRules(undefined);
-          setError('');
-          setRefresh((value) => value + 1);
+          confirmAction(
+            Boolean(dirty),
+            '放弃未保存的权限修改？',
+            () => {
+              setRules(undefined);
+              setError('');
+              setRefresh((value) => value + 1);
+            },
+            '确认放弃',
+          );
         }}
       >
         刷新权限
@@ -541,11 +555,17 @@ function RestrictionsEditor({
               value={level}
               disabled={busy}
               onChange={(event) => {
-                if (dirty && !window.confirm('放弃未保存的权限修改？')) return;
                 const next = event.currentTarget.value as RestrictionLevel;
-                setLevel(next);
-                setDraft(rules[next].denied);
-                setError('');
+                confirmAction(
+                  Boolean(dirty),
+                  '放弃未保存的权限修改？',
+                  () => {
+                    setLevel(next);
+                    setDraft(rules[next].denied);
+                    setError('');
+                  },
+                  '确认放弃',
+                );
               }}
             >
               {levels.map((key) => (
@@ -555,8 +575,7 @@ function RestrictionsEditor({
               ))}
             </select>
           </label>
-          <fieldset disabled={readOnly || busy}>
-            <legend>在{levelNames[level]}禁用</legend>
+          <FormCard heading={<>在{levelNames[level]}禁用</>}>
             {items.map((item) => {
               const blocked = levels.filter((key) =>
                 (key === level ? draft : rules[key].denied).includes(item.id),
@@ -564,6 +583,7 @@ function RestrictionsEditor({
               return (
                 <label key={item.id} className="work-row">
                   <input
+                    disabled={readOnly || busy}
                     type="checkbox"
                     checked={draft.includes(item.id)}
                     onChange={(event) =>
@@ -581,7 +601,7 @@ function RestrictionsEditor({
                 </label>
               );
             })}
-          </fieldset>
+          </FormCard>
           {!readOnly && <button disabled={!dirty || busy}>保存权限</button>}
         </>
       )}

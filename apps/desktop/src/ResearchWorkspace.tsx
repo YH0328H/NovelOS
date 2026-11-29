@@ -1,3 +1,4 @@
+import { FormCard, ConfirmButton, useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type {
   DesktopOperations,
@@ -340,26 +341,12 @@ function SplitResearch({
   return (
     <details className="story-history">
       <summary>拆分摘录</summary>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (
-            !valid ||
-            disabled ||
-            !window.confirm('创建两条待验证资料，并将原资料的新版本标记为已废弃？')
-          )
-            return;
-          const titles: [string, string] = [left.trim(), right.trim()];
-          const fingerprint = JSON.stringify([boundary, titles]);
-          if (retry.current?.fingerprint !== fingerprint)
-            retry.current = { fingerprint, id: crypto.randomUUID() };
-          onSplit(boundary, titles, retry.current.id);
-        }}
-      >
-        <fieldset disabled={disabled}>
+      <form onSubmit={(event) => event.preventDefault()}>
+        <FormCard heading="资料拆分">
           <label>
             分隔位置
             <input
+              disabled={disabled}
               type="number"
               min={1}
               max={characters.length - 1}
@@ -372,6 +359,7 @@ function SplitResearch({
           <label>
             第一条标题
             <input
+              disabled={disabled}
               required
               maxLength={200}
               value={left}
@@ -380,11 +368,12 @@ function SplitResearch({
           </label>
           <label>
             第一条摘录
-            <textarea readOnly rows={4} value={first} />
+            <textarea disabled={disabled} readOnly rows={4} value={first} />
           </label>
           <label>
             第二条标题
             <input
+              disabled={disabled}
               required
               maxLength={200}
               value={right}
@@ -393,10 +382,22 @@ function SplitResearch({
           </label>
           <label>
             第二条摘录
-            <textarea readOnly rows={4} value={second} />
+            <textarea disabled={disabled} readOnly rows={4} value={second} />
           </label>
-          <button disabled={!valid}>拆分并废弃原资料</button>
-        </fieldset>
+          <ConfirmButton
+            disabled={disabled || !valid}
+            label={'拆分并废弃原资料'}
+            message={'创建两条待验证资料，并将原资料的新版本标记为已废弃？'}
+            onConfirm={() => {
+              if (!valid || disabled) return;
+              const titles: [string, string] = [left.trim(), right.trim()];
+              const fingerprint = JSON.stringify([boundary, titles]);
+              if (retry.current?.fingerprint !== fingerprint)
+                retry.current = { fingerprint, id: crypto.randomUUID() };
+              onSplit(boundary, titles, retry.current.id);
+            }}
+          />
+        </FormCard>
       </form>
     </details>
   );
@@ -411,6 +412,7 @@ export function ResearchWorkspace({
   readOnly: boolean;
   target?: { id: string; version: number };
 }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [packs, setPacks] = useState<KnowledgePackSummary[]>([]);
@@ -523,28 +525,40 @@ export function ResearchWorkspace({
   }
 
   function select(item?: ResearchRevision) {
-    if (dirty && !window.confirm('放弃未保存的研究资料修改？')) return;
-    setCurrent(item);
-    setDraft(fieldsOf(item));
-    setVersion(Math.max(1, (item?.version ?? 1) - 1));
-    setPrior(undefined);
-    setSplitParts([]);
-    setError('');
-    retry.current = null;
+    confirmAction(
+      Boolean(dirty),
+      '放弃未保存的研究资料修改？',
+      () => {
+        setCurrent(item);
+        setDraft(fieldsOf(item));
+        setVersion(Math.max(1, (item?.version ?? 1) - 1));
+        setPrior(undefined);
+        setSplitParts([]);
+        setError('');
+        retry.current = null;
+      },
+      '确认放弃',
+    );
   }
 
   function openReview(id: string) {
-    if (dirty && !window.confirm('放弃未保存的研究资料修改？')) return;
-    void run(async () => {
-      const item = await workspace('research.head', { ...scope, id });
-      setCurrent(item);
-      setDraft(fieldsOf(item));
-      setVersion(Math.max(1, item.version - 1));
-      setPrior(undefined);
-      setSplitParts([]);
-      retry.current = null;
-      requestAnimationFrame(() => document.getElementById('research-current-record')?.focus());
-    });
+    confirmAction(
+      Boolean(dirty),
+      '放弃未保存的研究资料修改？',
+      () => {
+        void run(async () => {
+          const item = await workspace('research.head', { ...scope, id });
+          setCurrent(item);
+          setDraft(fieldsOf(item));
+          setVersion(Math.max(1, item.version - 1));
+          setPrior(undefined);
+          setSplitParts([]);
+          retry.current = null;
+          requestAnimationFrame(() => document.getElementById('research-current-record')?.focus());
+        });
+      },
+      '确认放弃',
+    );
   }
 
   const targetKey = target ? `${target.id}:${target.version}` : '';
@@ -556,21 +570,32 @@ export function ResearchWorkspace({
     }
     if (!target || busy || handledTarget.current === targetKey) return;
     handledTarget.current = targetKey;
-    if (dirty && !window.confirm('放弃未保存的研究资料修改？')) return;
-    void run(async () => {
-      const item = await workspace('research.head', { ...scope, id: target.id });
-      const historical =
-        target.version !== item.version
-          ? await workspace('research.read', { ...scope, id: target.id, version: target.version })
-          : undefined;
-      setCurrent(item);
-      setDraft(fieldsOf(item));
-      setVersion(historical ? historical.version : Math.max(1, item.version - 1));
-      setPrior(historical);
-      setSplitParts([]);
-      retry.current = null;
-      requestAnimationFrame(() => document.getElementById('research-current-record')?.focus());
-    });
+
+    confirmAction(
+      Boolean(dirty),
+      '放弃未保存的研究资料修改？',
+      () => {
+        void run(async () => {
+          const item = await workspace('research.head', { ...scope, id: target.id });
+          const historical =
+            target.version !== item.version
+              ? await workspace('research.read', {
+                  ...scope,
+                  id: target.id,
+                  version: target.version,
+                })
+              : undefined;
+          setCurrent(item);
+          setDraft(fieldsOf(item));
+          setVersion(historical ? historical.version : Math.max(1, item.version - 1));
+          setPrior(historical);
+          setSplitParts([]);
+          retry.current = null;
+          requestAnimationFrame(() => document.getElementById('research-current-record')?.focus());
+        });
+      },
+      '确认放弃',
+    );
   }, [targetKey, busy]);
 
   return (
@@ -579,6 +604,7 @@ export function ResearchWorkspace({
       aria-busy={busy}
       data-unsaved-work={dirty || !!localDocument || undefined}
     >
+      {renderConfirmation(busy)}
       <h2>研究资料</h2>
       <div className="work-row">
         <span className="workbench-pill">
@@ -668,40 +694,47 @@ export function ResearchWorkspace({
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = '';
-                if (!file || (localDocument && !window.confirm('替换尚未导入的文件？'))) return;
-                setImportedCount(undefined);
-                void run(async () => {
-                  if (!/\.(?:txt|md|markdown)$/i.test(file.name) || file.size > 524288) {
-                    setError('请选择不超过 512 KiB 的 UTF-8 文本或 Markdown 文件。');
-                    return;
-                  }
-                  let content: string;
-                  try {
-                    content = new TextDecoder('utf-8', { fatal: true }).decode(
-                      await file.arrayBuffer(),
-                    );
-                  } catch {
-                    setError('无法读取文件，请确认使用 UTF-8 编码。');
-                    return;
-                  }
-                  if (
-                    !content.trim() ||
-                    content.includes('\0') ||
-                    Array.from(content).length > 131072
-                  ) {
-                    setError('资料须为有效文本，且不超过 131,072 个字符。');
-                    return;
-                  }
-                  const name = file.name.replace(/[\x00-\x1f]/g, ' ').trim();
-                  setLocalDocument({
-                    title: Array.from(name.replace(/\.[^.]+$/, '') || name)
-                      .slice(0, 180)
-                      .join(''),
-                    source: name,
-                    content,
-                    commandId: crypto.randomUUID(),
-                  });
-                });
+                if (!file) return;
+                confirmAction(
+                  Boolean(localDocument),
+                  '替换尚未导入的文件？',
+                  () => {
+                    setImportedCount(undefined);
+                    void run(async () => {
+                      if (!/\.(?:txt|md|markdown)$/i.test(file.name) || file.size > 524288) {
+                        setError('请选择不超过 512 KiB 的 UTF-8 文本或 Markdown 文件。');
+                        return;
+                      }
+                      let content: string;
+                      try {
+                        content = new TextDecoder('utf-8', { fatal: true }).decode(
+                          await file.arrayBuffer(),
+                        );
+                      } catch {
+                        setError('无法读取文件，请确认使用 UTF-8 编码。');
+                        return;
+                      }
+                      if (
+                        !content.trim() ||
+                        content.includes('\0') ||
+                        Array.from(content).length > 131072
+                      ) {
+                        setError('资料须为有效文本，且不超过 131,072 个字符。');
+                        return;
+                      }
+                      const name = file.name.replace(/[\x00-\x1f]/g, ' ').trim();
+                      setLocalDocument({
+                        title: Array.from(name.replace(/\.[^.]+$/, '') || name)
+                          .slice(0, 180)
+                          .join(''),
+                        source: name,
+                        content,
+                        commandId: crypto.randomUUID(),
+                      });
+                    });
+                  },
+                  '确认替换',
+                );
               }}
             />
           </label>
@@ -1158,16 +1191,11 @@ function KnowledgeReview({
                       </p>
                     ))}
                     {!readOnly && match.canRetire && (
-                      <button
-                        type="button"
+                      <ConfirmButton
                         disabled={busy || disabled}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `停用当前资料并保留「${match.title}」？历史版本仍可查看。`,
-                            )
-                          )
-                            return;
+                        label={'保留此条，停用当前资料'}
+                        message={`停用当前资料并保留「${match.title}」？历史版本仍可查看。`}
+                        onConfirm={() => {
                           if (
                             retry.current?.id !== match.id ||
                             retry.current.version !== match.version
@@ -1187,9 +1215,7 @@ function KnowledgeReview({
                             commandId: retry.current.commandId,
                           });
                         }}
-                      >
-                        保留此条，停用当前资料
-                      </button>
+                      />
                     )}
                     {!readOnly && match.canMerge && (
                       <details>
@@ -1202,16 +1228,11 @@ function KnowledgeReview({
                             value={`${item.excerpt}\n\n${match.excerpt}`}
                           />
                         </label>
-                        <button
-                          type="button"
+                        <ConfirmButton
                           disabled={busy || disabled}
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                '合并为一条待验证资料，并停用两条原资料？历史版本仍可查看。',
-                              )
-                            )
-                              return;
+                          label={'确认合并'}
+                          message={'合并为一条待验证资料，并停用两条原资料？历史版本仍可查看。'}
+                          onConfirm={() => {
                             if (
                               mergeRetry.current?.id !== match.id ||
                               mergeRetry.current.version !== match.version
@@ -1231,9 +1252,7 @@ function KnowledgeReview({
                               commandId: mergeRetry.current.commandId,
                             });
                           }}
-                        >
-                          确认合并
-                        </button>
+                        />
                       </details>
                     )}
                   </details>
@@ -1271,11 +1290,11 @@ function AssessmentEditor({
         if (!disabled) onAssess({ status, confidence: score, rationale: rationale.trim() });
       }}
     >
-      <fieldset disabled={disabled}>
-        <legend>资料查证</legend>
+      <FormCard heading={<>资料查证</>}>
         {!readOnly && (
           <div className="work-row" role="group" aria-label="快捷核验状态">
             <button
+              disabled={disabled}
               type="button"
               aria-pressed={status === 'Verified'}
               onClick={() => {
@@ -1286,6 +1305,7 @@ function AssessmentEditor({
               标记已查证
             </button>
             <button
+              disabled={disabled}
               type="button"
               aria-pressed={status === 'Contested'}
               onClick={() => setStatus('Contested')}
@@ -1293,6 +1313,7 @@ function AssessmentEditor({
               标记有争议
             </button>
             <button
+              disabled={disabled}
               type="button"
               aria-pressed={status === 'Deprecated'}
               onClick={() => setStatus('Deprecated')}
@@ -1304,11 +1325,12 @@ function AssessmentEditor({
         <label>
           状态{' '}
           <select
+            disabled={disabled}
             value={status}
             onChange={(event) => setStatus(event.currentTarget.value as ResearchStatus)}
           >
             {Object.entries(statusLabel).map(([value, label]) => (
-              <option key={value} value={value}>
+              <option disabled={disabled} key={value} value={value}>
                 {label}
               </option>
             ))}
@@ -1317,6 +1339,7 @@ function AssessmentEditor({
         <label>
           可信度（%）{' '}
           <input
+            disabled={disabled}
             type="number"
             value={confidence}
             min={0}
@@ -1329,6 +1352,7 @@ function AssessmentEditor({
         <label>
           查证依据或争议理由{' '}
           <textarea
+            disabled={disabled}
             value={rationale}
             rows={3}
             maxLength={1000}
@@ -1339,15 +1363,16 @@ function AssessmentEditor({
         {!readOnly && (
           <button
             disabled={
-              status === item.status &&
-              score === item.confidence &&
-              rationale.trim() === item.rationale
+              disabled ||
+              (status === item.status &&
+                score === item.confidence &&
+                rationale.trim() === item.rationale)
             }
           >
             保存查证版本
           </button>
         )}
-      </fieldset>
+      </FormCard>
     </form>
   );
 }

@@ -1,3 +1,4 @@
+import { FormCard, useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type {
   Asset,
@@ -70,11 +71,11 @@ const connectionPages: Record<StoryKind, string> = {
 function StoryRelations({
   scope,
   record,
-  canLeave,
+  leave,
 }: {
   scope: Scope;
   record: StoryDraftRevision;
-  canLeave: () => boolean;
+  leave: (action: () => void) => void;
 }) {
   const [graph, setGraph] = useState<StoryConnections>();
   const [busy, setBusy] = useState(false);
@@ -112,7 +113,12 @@ function StoryRelations({
             <a
               href={`#/${connectionPages[item.kind]}?id=${item.id}&version=${item.version}`}
               onClick={(event) => {
-                if (!canLeave()) event.preventDefault();
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                const href = event.currentTarget.href;
+                event.preventDefault();
+                leave(() => {
+                  window.location.href = href;
+                });
               }}
             >
               {item.title}
@@ -301,9 +307,13 @@ export function StoryWorkspace({
     : Boolean(
         draft.title || draft.notes || Object.values(draft.references).some((ids) => ids.length),
       );
-  const canLeave = () =>
-    (!changed && !editor.current?.querySelector('[data-unsaved-work]')) ||
-    window.confirm('放弃当前未保存的档案或正文编辑？');
+  const { confirmAction, renderConfirmation } = useConfirmAction();
+  const leave = (action: () => void) =>
+    confirmAction(
+      changed || Boolean(editor.current?.querySelector('[data-unsaved-work]')),
+      '放弃当前未保存的档案或正文编辑？',
+      action,
+    );
   const targetKey = target ? `${target.id}:${target.version}` : '';
   const handledTarget = useRef('');
   useEffect(() => {
@@ -313,26 +323,28 @@ export function StoryWorkspace({
     }
     if (!target || busy || handledTarget.current === targetKey) return;
     handledTarget.current = targetKey;
-    if (!canLeave()) return;
-    void run(async () => {
-      const item = await workspace('story.head', { ...scope, id: target.id });
-      if (chaptersOnly && item.kind !== 'chapter') throw 'NOT_FOUND';
-      if (allowedKinds && !allowedKinds.includes(item.kind)) throw 'NOT_FOUND';
-      const historical =
-        target.version !== item.version
-          ? await workspace('story.read', { ...scope, id: target.id, version: target.version })
-          : undefined;
-      if (category !== item.kind) await load(null, item.kind);
-      setCategory(item.kind);
-      open(item, item.kind);
-      if (historical) {
-        setPrevious(historical);
-        setRevision(historical.version);
-      }
-    });
+    leave(
+      () =>
+        void run(async () => {
+          const item = await workspace('story.head', { ...scope, id: target.id });
+          if (chaptersOnly && item.kind !== 'chapter') throw 'NOT_FOUND';
+          if (allowedKinds && !allowedKinds.includes(item.kind)) throw 'NOT_FOUND';
+          const historical =
+            target.version !== item.version
+              ? await workspace('story.read', { ...scope, id: target.id, version: target.version })
+              : undefined;
+          if (category !== item.kind) await load(null, item.kind);
+          setCategory(item.kind);
+          open(item, item.kind);
+          if (historical) {
+            setPrevious(historical);
+            setRevision(historical.version);
+          }
+        }),
+    );
   }, [targetKey, busy]);
   const select = (item?: StoryDraftRevision, kind = category) => {
-    if (canLeave()) {
+    leave(() => {
       setCategory(kind);
       open(item, kind);
       if (kind !== category) {
@@ -340,7 +352,7 @@ export function StoryWorkspace({
         setCursor(null);
         void run(() => load(null, kind));
       }
-    }
+    });
   };
 
   const supportsBoard = !chaptersOnly && (allowedKinds?.includes('story_arc') ?? false);
@@ -354,6 +366,7 @@ export function StoryWorkspace({
       className="story-workspace"
       aria-label={title}
     >
+      {renderConfirmation(busy)}
       {!chaptersOnly && (
         <header className="story-toolbar">
           <div className="work-row">
@@ -706,10 +719,11 @@ export function StoryWorkspace({
                       });
                     }}
                   >
-                    <fieldset disabled={busy || readOnly}>
+                    <FormCard heading="档案信息">
                       <label>
                         档案名称
                         <input
+                          disabled={busy || readOnly}
                           name="story-title"
                           required
                           maxLength={120}
@@ -720,6 +734,7 @@ export function StoryWorkspace({
                       <label>
                         叙事顺序
                         <input
+                          disabled={busy || readOnly}
                           name="story-order"
                           type="number"
                           min={0}
@@ -738,6 +753,7 @@ export function StoryWorkspace({
                       <label>
                         章节大纲与笔记
                         <textarea
+                          disabled={busy || readOnly}
                           name="story-notes"
                           rows={4}
                           maxLength={8192}
@@ -745,7 +761,7 @@ export function StoryWorkspace({
                           onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
                         />
                       </label>
-                    </fieldset>
+                    </FormCard>
                     {links.map(([key, rule]) => {
                       const chosen = draft.references[key] ?? [];
                       const update = (ids: string[]) =>
@@ -791,7 +807,7 @@ export function StoryWorkspace({
                     key={`${current.id}:${current.version}`}
                     scope={scope}
                     record={current}
-                    canLeave={canLeave}
+                    leave={leave}
                   />
                 </details>
               }
@@ -833,10 +849,11 @@ export function StoryWorkspace({
                     ? `${kinds[current.kind]}档案 · 版本 ${current.version}`
                     : `新建${kinds[category]}档案`}
                 </h3>
-                <fieldset disabled={busy || readOnly}>
+                <FormCard heading="档案信息">
                   <label>
                     档案名称
                     <input
+                      disabled={busy || readOnly}
                       name="story-title"
                       required
                       maxLength={120}
@@ -848,6 +865,7 @@ export function StoryWorkspace({
                     <label>
                       叙事顺序
                       <input
+                        disabled={busy || readOnly}
                         name="story-order"
                         type="number"
                         min={0}
@@ -867,6 +885,7 @@ export function StoryWorkspace({
                   <label>
                     档案笔记
                     <textarea
+                      disabled={busy || readOnly}
                       name="story-notes"
                       rows={6}
                       maxLength={8192}
@@ -874,7 +893,7 @@ export function StoryWorkspace({
                       onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
                     />
                   </label>
-                </fieldset>
+                </FormCard>
                 {links.map(([key, rule]) => {
                   const chosen = draft.references[key] ?? [];
                   const update = (ids: string[]) =>
@@ -935,7 +954,7 @@ export function StoryWorkspace({
                   key={`${current.id}:${current.version}`}
                   scope={scope}
                   record={current}
-                  canLeave={canLeave}
+                  leave={leave}
                 />
               )}
               {current && current.version > 1 && (
@@ -1073,11 +1092,15 @@ function StoryLinkPicker({
 
   const options = page?.items.filter((item) => !ids.includes(item.id));
   return (
-    <fieldset disabled={disabled} aria-busy={busy}>
-      <legend>
-        {rule.name}
-        {rule.min > 0 ? `（${ids.length}/${rule.min}）` : ''}
-      </legend>
+    <FormCard
+      heading={
+        <>
+          {rule.name}
+          {rule.min > 0 ? `（${ids.length}/${rule.min}）` : ''}
+        </>
+      }
+      aria-busy={busy}
+    >
       {!!ids.length && (
         <ul className="story-links">
           {ids.map((id) => {
@@ -1089,6 +1112,7 @@ function StoryLinkPicker({
                 </span>
                 {onChange && (
                   <button
+                    disabled={disabled}
                     type="button"
                     aria-label={`移除关联：${label}`}
                     onClick={() => onChange(ids.filter((value) => value !== id))}
@@ -1110,7 +1134,7 @@ function StoryLinkPicker({
             placeholder={`按名称检索${rule.name}…`}
             maxLength={120}
             value={search}
-            disabled={busy}
+            disabled={disabled || busy}
             onChange={(event) => setSearch(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
@@ -1119,7 +1143,7 @@ function StoryLinkPicker({
               }
             }}
           />
-          <button type="button" disabled={busy} onClick={() => void load(null)}>
+          <button type="button" disabled={disabled || busy} onClick={() => void load(null)}>
             {busy
               ? '正在读取档案…'
               : search.trim()
@@ -1131,7 +1155,7 @@ function StoryLinkPicker({
           {options && (
             <select
               aria-label={`添加${rule.name}`}
-              disabled={busy || !options.length}
+              disabled={disabled || busy || !options.length}
               value=""
               onChange={(event) => {
                 const item = options.find((record) => record.id === event.target.value);
@@ -1140,13 +1164,13 @@ function StoryLinkPicker({
                 onChange([...ids, item.id]);
               }}
             >
-              <option value="">
+              <option disabled={disabled} value="">
                 {options.length
                   ? `选择添加${rule.name}（${options.length} 项）`
                   : '没有匹配的可选档案'}
               </option>
               {options.map((item) => (
-                <option key={item.id} value={item.id}>
+                <option disabled={disabled} key={item.id} value={item.id}>
                   {item.order === null ? '' : `${item.order} · `}
                   {item.title}
                 </option>
@@ -1154,14 +1178,14 @@ function StoryLinkPicker({
             </select>
           )}
           {page?.next && (
-            <button type="button" disabled={busy} onClick={() => void load(page.next)}>
+            <button type="button" disabled={disabled || busy} onClick={() => void load(page.next)}>
               下一页
             </button>
           )}
         </div>
       )}
       {error && <p role="alert">{error}</p>}
-    </fieldset>
+    </FormCard>
   );
 }
 
@@ -1198,8 +1222,7 @@ function StoryMedia({
     };
   }, [projectId, branchId, linked]);
   return (
-    <fieldset disabled={disabled}>
-      <legend>关联素材</legend>
+    <FormCard heading={<>关联素材</>}>
       {!links.length && <p>未关联素材。</p>}
       {!!links.length && (
         <ul className="story-links">
@@ -1209,6 +1232,7 @@ function StoryMedia({
                 {assets?.find((item) => item.id === id)?.name || `素材 ${id.slice(0, 8)}`}
               </span>
               <button
+                disabled={disabled}
                 type="button"
                 aria-expanded={preview === id}
                 onClick={() => setPreview(preview === id ? '' : id)}
@@ -1217,6 +1241,7 @@ function StoryMedia({
               </button>
               {onChange && (
                 <button
+                  disabled={disabled}
                   type="button"
                   onClick={() => onChange(links.filter((value) => value !== id))}
                 >
@@ -1234,7 +1259,7 @@ function StoryMedia({
         <div className="work-row">
           <button
             type="button"
-            disabled={loading || links.length >= 16}
+            disabled={disabled || loading || links.length >= 16}
             onClick={() => {
               setLoading(true);
               setError('');
@@ -1250,12 +1275,12 @@ function StoryMedia({
             <select
               aria-label="添加关联素材"
               value=""
-              disabled={loading || links.length >= 16 || !options.length}
+              disabled={disabled || loading || links.length >= 16 || !options.length}
               onChange={(event) => {
                 if (event.currentTarget.value) onChange([...links, event.currentTarget.value]);
               }}
             >
-              <option value="">
+              <option disabled={disabled} value="">
                 {links.length >= 16
                   ? '已关联 16 项素材'
                   : options.length
@@ -1263,7 +1288,7 @@ function StoryMedia({
                     : '没有其他可关联素材'}
               </option>
               {options.map((item) => (
-                <option key={item.id} value={item.id}>
+                <option disabled={disabled} key={item.id} value={item.id}>
                   {item.name
                     ? `${item.name} · ${item.id.slice(0, 8)}`
                     : `素材 ${item.id.slice(0, 8)}`}
@@ -1274,6 +1299,6 @@ function StoryMedia({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
-    </fieldset>
+    </FormCard>
   );
 }

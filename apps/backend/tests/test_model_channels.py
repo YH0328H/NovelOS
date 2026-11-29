@@ -1,17 +1,195 @@
 """Tests for multi-channel model storage, URL validation, Prompt Caching templates, and usage normalization."""
 
+import json
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
-from novelos_api.desktop_identity import DesktopSessions, Profile
+from novelos_api.desktop_identity import DesktopSessions, Profile, _request
 from novelos_api.model_channels import (
+    ChannelProvider,
     build_cached_payload,
     normalize_usage,
     resolve_cache_template,
     validate_channel_url,
 )
+from novelos_api.model_gateway import ProviderOutput
+
+
+@pytest.mark.parametrize(
+    ("protocol", "frames"),
+    [
+        ("openai_compatible", [
+            {"choices": [{"delta": {"reasoning_content": "想"}}]},
+            {"choices": [{"delta": {"content": "你"}}]},
+            {"choices": [{"delta": {"content": "好"}}]},
+            "[DONE]",
+        ]),
+        ("anthropic", [
+            {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "想"}},
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "你"}},
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "好"}},
+            {"type": "message_stop"},
+        ]),
+        ("gemini", [
+            {"candidates": [{"content": {"parts": [{"thought": True, "text": "想"}, {"text": "你"}]}}]},
+            {"candidates": [{"content": {"parts": [{"text": "好"}]}, "finishReason": "STOP"}]},
+        ]),
+        ("ollama", [
+            {"message": {"thinking": "想", "content": "你"}, "done": False},
+            {"message": {"content": "好"}, "done": True},
+        ]),
+    ],
+)
+def test_chat_stream_emits_before_reading_next_frame(
+    protocol: str, frames: list[Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    profile = Profile(tmp_path.resolve())
+    config = profile.save_channel({
+        "name": "Stream", "providerType": protocol, "baseUrl": "https://example.com",
+        "models": ["example"], "defaultModel": "example",
+    })
+    events: list[dict[str, Any]] = []
+    wire = "".join(
+        ("" if protocol == "ollama" else "data: ")
+        + (frame if isinstance(frame, str) else json.dumps(frame, ensure_ascii=False))
+        + ("\n" if protocol == "ollama" else "\n\n")
+        for frame in frames
+    )
+
+    class Response(BytesIO):
+        status = 200
+
+        def readline(self, size: int = -1) -> bytes:
+            line = super().readline(size)
+            if "好".encode() in line:
+                assert events == [{"event": "thinking", "text": "想"}, {"event": "delta", "text": "你"}]
+            return line
+
+    class Transport:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def request(self, method: str, path: str, body: bytes, headers: dict[str, str]) -> None:
+            if protocol == "gemini":
+                assert ":streamGenerateContent?alt=sse&" in path
+            else:
+                assert json.loads(body)["stream"] is True
+
+        def getresponse(self) -> Response:
+            return Response(wire.encode())
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("novelos_api.model_channels.HTTPSConnection", Transport)
+    output = ChannelProvider(config, "").chat_stream(system_text="", messages=[], on_event=events.append)
+    assert output.text == "你好"
+    assert events[-1] == {"event": "delta", "text": "好"}
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["connection-error", "incomplete-stream"])
+def test_chat_stream_falls_back_when_transport_fails(
+    partial: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = Profile(tmp_path.resolve()).save_channel({
+        "name": "Stream", "providerType": "openai_compatible", "baseUrl": "https://example.com",
+        "models": ["example"], "defaultModel": "example",
+    })
+
+    def unavailable(*args: Any, **kwargs: Any) -> None:
+        raise OSError("stream unavailable")
+
+    class IncompleteResponse(BytesIO):
+        status = 200
+
+    class IncompleteTransport:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def request(self, *args: Any) -> None:
+            pass
+
+        def getresponse(self) -> IncompleteResponse:
+            return IncompleteResponse(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "novelos_api.model_channels.HTTPSConnection", IncompleteTransport if partial else unavailable
+    )
+    monkeypatch.setattr("novelos_api.model_channels._request_json", lambda *args, **kwargs: {
+        "choices": [{"message": {"content": "完整回答"}}],
+    })
+    events: list[dict[str, Any]] = []
+    output = ChannelProvider(config, "").chat_stream(system_text="", messages=[], on_event=events.append)
+    assert output.text == "完整回答"
+    assert events == ([{"event": "delta", "text": "partial"}] if partial else [])
+
+
+def test_desktop_streams_parsed_expert_cards_before_dispatch_returns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    sessions = DesktopSessions(Profile(tmp_path.resolve()))
+    frames: list[dict[str, Any]] = []
+    token, _ = sessions.issue("main", None)
+    card = {
+        "agentRole": "world", "targetModule": "lorebook", "title": "长安",
+        "summary": "城市设定", "payload": {"title": "长安"},
+    }
+
+    def fake_stream(self: ChannelProvider, **kwargs: Any) -> ProviderOutput:
+        callback = kwargs["on_event"]
+        callback({"event": "thinking", "text": "梳理设定"})
+        prefix = '{"directorNote":"设定","tasks":[' + json.dumps(card, ensure_ascii=False)
+        callback({"event": "delta", "text": prefix[:-1]})
+        assert [frame["event"] for frame in frames] == ["thinking"]
+        callback({"event": "delta", "text": prefix[-1]})
+        assert [frame["event"] for frame in frames] == ["thinking", "agent_progress", "delta"]
+        return ProviderOutput(prefix + "]}")
+
+    def rpc(op: str, *, stream: bool = False, **request: object) -> dict[str, Any]:
+        return _request(
+            sessions,
+            {"op": "workspace", "window": "main", "credential": token, "request": {"op": op, **request}},
+            emit_stream=frames.append if stream else None,
+        )
+
+    config = sessions.profile.save_channel({
+        "name": "Stream", "providerType": "openai_compatible", "baseUrl": "https://example.com",
+        "models": ["example"], "defaultModel": "example",
+    })
+    monkeypatch.setattr(sessions, "channel_provider", lambda _role: ChannelProvider(config, ""))
+    monkeypatch.setattr(ChannelProvider, "chat_stream", fake_stream)
+    try:
+        project = rpc("project.create", commandId=str(uuid4()), name="StreamTest")["data"]
+        scope = {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
+        forbidden = rpc("director.dispatch", stream=True, **{**scope, "branchId": str(uuid4())}, brief="设定")
+        assert forbidden == {"ok": False, "error": "NOT_FOUND"}
+        other = rpc("project.create", commandId=str(uuid4()), name="OtherBook")["data"]
+        thread = rpc(
+            "chat.threadCreate", projectId=str(other["project_id"]), branchId=str(other["branch_id"]),
+            title="Private thread", agentRole="world",
+        )["data"]
+        assert rpc("director.dispatch", stream=True, **scope, threadId=thread["id"], brief="设定") == {
+            "ok": False, "error": "NOT_FOUND",
+        }
+        assert frames == []
+        result = rpc("director.dispatch", stream=True, **scope, brief="设定")
+        assert result["ok"] is True
+        assert len(result["data"]["tasks"]) == 1
+        assert frames[1] == {
+            "stream": True, "op": "director.dispatch", "event": "agent_progress",
+            "agentRole": "world", "agentName": "世界设定官", "step": 1, "total": 5,
+        }
+        assert frames[-1] == {"stream": True, "op": "director.dispatch", "event": "done"}
+        assert capsys.readouterr().out == ""
+    finally:
+        sessions.close()
 
 
 def test_validate_channel_url_blocks_lan_http_unless_explicitly_enabled() -> None:

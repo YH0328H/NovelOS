@@ -1,3 +1,4 @@
+import { FormCard, ConfirmButton, useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AgentPolicy,
@@ -173,52 +174,7 @@ function ConnectorCatalog({ scope }: { scope: Scope }) {
         </>
       )}
       {tool && (
-        <form
-          aria-label="本机工具调用"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (busy) return;
-            let args: Record<string, unknown>;
-            try {
-              const value: unknown = JSON.parse(input);
-              if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
-              args = value as Record<string, unknown>;
-            } catch {
-              setError('工具参数必须是 JSON 对象。');
-              return;
-            }
-            if (
-              !window.confirm(
-                `将填写的参数发送给 ${endpoint.trim()} 并调用 ${tool.name} 一次？服务声明只读，但实际行为由服务决定。`,
-              )
-            )
-              return;
-            setBusy(true);
-            setError('');
-            setOutput(undefined);
-            try {
-              setOutput(
-                await workspace('connector.call', {
-                  ...scope,
-                  endpoint: endpoint.trim(),
-                  name: tool.name,
-                  revision: tool.revision,
-                  arguments: args,
-                  confirmed: true,
-                  commandId: crypto.randomUUID(),
-                }),
-              );
-            } catch (cause) {
-              setError(
-                cause === 'CONNECTOR_UNAVAILABLE'
-                  ? '未收到有效工具结果。本次调用可能已经执行，不会自动重试。'
-                  : explain(cause),
-              );
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
+        <form aria-label="本机工具调用" onSubmit={(event) => event.preventDefault()}>
           <h3>{tool.name}</h3>
           <details>
             <summary>参数声明</summary>
@@ -234,7 +190,49 @@ function ConnectorCatalog({ scope }: { scope: Scope }) {
               onChange={(event) => setInput(event.currentTarget.value)}
             />
           </label>
-          <button disabled={busy}>{busy ? '正在等待工具…' : '确认并调用一次'}</button>
+          <ConfirmButton
+            key={JSON.stringify([endpoint, tool.name, tool.revision, input])}
+            disabled={busy}
+            label={busy ? '正在等待工具…' : '确认并调用一次'}
+            message={`将填写的参数发送给 ${endpoint.trim()} 并调用 ${tool.name} 一次？服务声明只读，但实际行为由服务决定。`}
+            onConfirm={async () => {
+              if (busy) return;
+              let args: Record<string, unknown>;
+              try {
+                const value: unknown = JSON.parse(input);
+                if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+                args = value as Record<string, unknown>;
+              } catch {
+                setError('工具参数必须是 JSON 对象。');
+                return;
+              }
+
+              setBusy(true);
+              setError('');
+              setOutput(undefined);
+              try {
+                setOutput(
+                  await workspace('connector.call', {
+                    ...scope,
+                    endpoint: endpoint.trim(),
+                    name: tool.name,
+                    revision: tool.revision,
+                    arguments: args,
+                    confirmed: true,
+                    commandId: crypto.randomUUID(),
+                  }),
+                );
+              } catch (cause) {
+                setError(
+                  cause === 'CONNECTOR_UNAVAILABLE'
+                    ? '未收到有效工具结果。本次调用可能已经执行，不会自动重试。'
+                    : explain(cause),
+                );
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         </form>
       )}
       {output && (
@@ -269,6 +267,7 @@ function WritingSkills({
   readOnly: boolean;
   agent?: boolean;
 }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [items, setItems] = useState<Definition[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [current, setCurrent] = useState<Definition>();
@@ -319,16 +318,23 @@ function WritingSkills({
   }
 
   function select(item?: Definition) {
-    if (dirty && !window.confirm(`放弃未保存的${label}修改？`)) return;
-    setCurrent(item);
-    setDraft(fields(item));
-    setHistory(undefined);
-    setNotice('');
-    setError('');
+    confirmAction(
+      Boolean(dirty),
+      `放弃未保存的${label}修改？`,
+      () => {
+        setCurrent(item);
+        setDraft(fields(item));
+        setHistory(undefined);
+        setNotice('');
+        setError('');
+      },
+      '确认放弃',
+    );
   }
 
   return (
     <section aria-label={label} aria-busy={busy} data-unsaved-work={dirty || undefined}>
+      {renderConfirmation(busy)}
       <h2>{label}</h2>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -412,10 +418,11 @@ function WritingSkills({
                 });
               }}
             >
-              <fieldset disabled={busy || readOnly}>
+              <FormCard heading="扩展定义">
                 <label>
                   名称
                   <input
+                    disabled={busy || readOnly}
                     required
                     maxLength={120}
                     value={draft.name}
@@ -426,13 +433,14 @@ function WritingSkills({
                   <label>
                     专业角色
                     <select
+                      disabled={busy || readOnly}
                       value={draft.role}
                       onChange={(event) =>
                         setDraft({ ...draft, role: event.currentTarget.value as SpecialistRole })
                       }
                     >
                       {Object.entries(agents).map(([role, name]) => (
-                        <option key={role} value={role}>
+                        <option disabled={busy || readOnly} key={role} value={role}>
                           {name}
                         </option>
                       ))}
@@ -442,6 +450,7 @@ function WritingSkills({
                 <label>
                   {agent ? '任务指令' : '写作指令'}
                   <textarea
+                    disabled={busy || readOnly}
                     required
                     maxLength={2000}
                     rows={8}
@@ -453,6 +462,7 @@ function WritingSkills({
                 </label>
                 <label>
                   <input
+                    disabled={busy || readOnly}
                     type="checkbox"
                     checked={draft.enabled}
                     onChange={(event) =>
@@ -461,10 +471,14 @@ function WritingSkills({
                   />{' '}
                   启用新任务调用
                 </label>
-                <button disabled={!dirty || !draft.name.trim() || !draft.instruction.trim()}>
+                <button
+                  disabled={
+                    busy || readOnly || !dirty || !draft.name.trim() || !draft.instruction.trim()
+                  }
+                >
                   保存版本
                 </button>
-              </fieldset>
+              </FormCard>
             </form>
             {agent && current && (
               <AgentRestrictions
@@ -610,9 +624,10 @@ function AgentRestrictions({
           {!!policy.inherited.length && (
             <p>已禁用 · 继承自：{policy.inherited.map((level) => labels[level]).join('、')}</p>
           )}
-          <fieldset disabled={busy || readOnly}>
+          <FormCard heading="专家权限">
             <label>
               <input
+                disabled={busy || readOnly}
                 type="checkbox"
                 checked={draft.blockGeneration}
                 onChange={(event) =>
@@ -623,6 +638,7 @@ function AgentRestrictions({
             </label>
             <label>
               <input
+                disabled={busy || readOnly}
                 type="checkbox"
                 checked={draft.blockReview}
                 onChange={(event) =>
@@ -631,8 +647,8 @@ function AgentRestrictions({
               />{' '}
               禁止独立复核
             </label>
-            {!readOnly && <button disabled={!dirty}>保存运行权限</button>}
-          </fieldset>
+            {!readOnly && <button disabled={busy || readOnly || !dirty}>保存运行权限</button>}
+          </FormCard>
         </>
       )}
     </form>

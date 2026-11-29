@@ -2,7 +2,56 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Draft, Revision } from '../../../../packages/shared-types/desktop-workspace';
 import { buildInlineDiffRows, summarizeLineDiff } from '../approval-diff';
 import { explain, workspace } from '../workspace-api';
-import { Clock, RotateCcw, X } from './icons';
+import { ConfirmButton } from './ConfirmPopover';
+import { Clock, X } from './icons';
+import { useToast } from './ToastProvider';
+
+export type PendingConfirmation = { message: string; action: () => void };
+
+export function InlineConfirmation({
+  pending,
+  onClose,
+}: {
+  pending?: PendingConfirmation;
+  onClose: () => void;
+}) {
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (pending) confirmButton.current?.focus();
+  }, [pending]);
+  if (!pending) return null;
+  return (
+    <div className="work-row" role="group" aria-label="确认操作">
+      <span role="status">{pending.message}</span>
+      <button
+        type="button"
+        ref={confirmButton}
+        className="swiss-btn"
+        onClick={() => {
+          onClose();
+          pending.action();
+        }}
+      >
+        确认
+      </button>
+      <button type="button" className="swiss-btn" onClick={onClose}>
+        取消
+      </button>
+    </div>
+  );
+}
+
+type RewindMode = 'files' | 'conversation' | 'both';
+
+export async function executeRewind(
+  mode: RewindMode,
+  restore: () => Promise<void>,
+  reset?: () => void | Promise<void>,
+) {
+  if (mode !== 'files' && !reset) throw new Error('Conversation reset unavailable');
+  if (mode !== 'conversation') await restore();
+  if (mode !== 'files') await reset?.();
+}
 
 type Props = {
   open: boolean;
@@ -13,6 +62,7 @@ type Props = {
   dirty: boolean;
   readOnly: boolean;
   onRestore: (older: Draft) => Promise<void>;
+  onResetConversation?: () => void | Promise<void>;
 };
 
 export function RewindOverlay({
@@ -24,14 +74,20 @@ export function RewindOverlay({
   dirty,
   readOnly,
   onRestore,
+  onResetConversation,
 }: Props) {
+  const toast = useToast();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [history, setHistory] = useState<Revision[]>([]);
   const [selected, setSelected] = useState<Draft>();
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const restoringRef = useRef(false);
   const [error, setError] = useState('');
+  const requestId = useRef(0);
+  const projectId = scope?.projectId;
+  const branchId = scope?.branchId;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -72,61 +128,81 @@ export function RewindOverlay({
   }, []);
 
   useEffect(() => {
-    if (!open || !scope) return;
-    let active = true;
+    if (!open || !projectId || !branchId) return;
+    const scope = { projectId, branchId };
+    const request = ++requestId.current;
     setLoading(true);
     setError('');
+    setHistory([]);
     setSelected(undefined);
     void workspace('draft.history', { ...scope, before: Number.MAX_SAFE_INTEGER })
       .then(async (items) => {
-        if (!active) return;
+        if (request !== requestId.current) return;
         setHistory(items);
         if (items.length > 0) {
           const latest = await workspace('draft.read', { ...scope, source: items[0]!.version });
-          if (active) setSelected(latest);
+          if (request === requestId.current) setSelected(latest);
         }
       })
       .catch((cause: unknown) => {
-        if (active) setError(explain(cause));
+        if (request === requestId.current) setError(explain(cause));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (request === requestId.current) setLoading(false);
       });
     return () => {
-      active = false;
+      requestId.current++;
     };
-  }, [open, scope]);
+  }, [open, projectId, branchId]);
 
   async function inspectVersion(version: number) {
     if (!scope) return;
+    const request = ++requestId.current;
     setLoading(true);
     setError('');
     try {
-      setSelected(await workspace('draft.read', { ...scope, source: version }));
+      const inspected = await workspace('draft.read', { ...scope, source: version });
+      if (request === requestId.current) setSelected(inspected);
     } catch (cause) {
-      setError(explain(cause));
+      if (request === requestId.current) setError(explain(cause));
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   }
 
-  async function handleRestore() {
-    if (!selected || restoring || readOnly || dirty || selected.version >= currentDraft.version) {
+  const canRestore =
+    !loading && !!selected && !readOnly && !dirty && selected.version < currentDraft.version;
+
+  async function handleRestore(mode: RewindMode) {
+    if (
+      restoringRef.current ||
+      (mode !== 'conversation' && !canRestore) ||
+      (mode !== 'files' && !onResetConversation)
+    )
       return;
-    }
+    restoringRef.current = true;
     setRestoring(true);
     setError('');
     try {
-      await onRestore(selected);
+      await executeRewind(mode, () => onRestore(selected!), onResetConversation);
+      toast.push(
+        mode === 'files'
+          ? '已创建恢复后的正文版本。'
+          : mode === 'conversation'
+            ? '已重置当前辅助对话。'
+            : '已创建恢复后的正文版本并重置辅助对话。',
+        { tone: 'success' },
+      );
       dialogRef.current?.close();
     } catch (cause) {
       setError(explain(cause));
     } finally {
+      restoringRef.current = false;
       setRestoring(false);
     }
   }
 
-  const diffRows = selected ? buildInlineDiffRows(selected.content, currentDraft.content) : [];
+  const diffRows = selected ? buildInlineDiffRows(currentDraft.content, selected.content) : [];
   const diffSummary = summarizeLineDiff(diffRows);
 
   return (
@@ -187,6 +263,7 @@ export function RewindOverlay({
                       <button
                         type="button"
                         className={`rewind-node${active ? ' is-selected' : ''}`}
+                        disabled={loading || restoring}
                         onClick={() => void inspectVersion(entry.version)}
                       >
                         <span className="rewind-dot" aria-hidden="true" />
@@ -209,6 +286,29 @@ export function RewindOverlay({
 
           <div className="rewind-diff-pane">
             {error && <p role="alert">{error}</p>}
+            <div className="work-row" style={{ flexWrap: 'wrap' }}>
+              <ConfirmButton
+                key={`files-${selected?.version}`}
+                label="仅回滚正文"
+                disabled={!canRestore || restoring}
+                confirmLabel="确认新建正文版本"
+                onConfirm={() => void handleRestore('files')}
+              />
+              <ConfirmButton
+                label="仅重置对话"
+                disabled={!onResetConversation || restoring}
+                confirmLabel="确认重置 SideChat"
+                onConfirm={() => void handleRestore('conversation')}
+              />
+              <ConfirmButton
+                key={`both-${selected?.version}`}
+                label="正文与对话联动回滚"
+                disabled={!canRestore || !onResetConversation || restoring}
+                confirmLabel="确认新建版本并重置 SideChat"
+                onConfirm={() => void handleRestore('both')}
+              />
+            </div>
+            {dirty && <p className="work-note">先保存当前正文，才能执行正文回滚。</p>}
             {!selected ? (
               <div className="line-diff-empty" style={{ margin: 'auto' }}>
                 点击左侧任意检查点以对比与当前版本的字词差异
@@ -218,27 +318,11 @@ export function RewindOverlay({
                 <div className="work-row" style={{ justifyContent: 'space-between' }}>
                   <div className="work-row">
                     <strong>
-                      检查点 v{selected.version} → 当前 v{currentDraft.version}
+                      当前 v{currentDraft.version} → 检查点 v{selected.version}
                     </strong>
                     <span className="workbench-pill ok">+{diffSummary.added}</span>
                     <span className="workbench-pill warn">-{diffSummary.removed}</span>
                   </div>
-                  <button
-                    type="button"
-                    className="swiss-btn is-primary"
-                    disabled={
-                      restoring || readOnly || dirty || selected.version >= currentDraft.version
-                    }
-                    onClick={() => void handleRestore()}
-                    title={
-                      dirty
-                        ? '请先保存或放弃未保存编辑再执行恢复'
-                        : '以该检查点内容创建新版本（不篡改历史）'
-                    }
-                  >
-                    <RotateCcw size={13} strokeWidth={1.6} aria-hidden="true" />
-                    <span>{restoring ? '恢复中…' : `回溯至 v${selected.version}（建新版本）`}</span>
-                  </button>
                 </div>
 
                 <div className="line-diff-table" role="region" aria-label="时间旅行差异对比">

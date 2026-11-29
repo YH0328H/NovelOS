@@ -1,5 +1,44 @@
 import type { StoryDraftRevision } from '../../../../packages/shared-types/desktop-workspace';
 
+const proseClicheTips: Record<string, string> = {
+  不禁: '试着删去“不禁”，看看人物的动作能否独自传达情绪。',
+  仿佛: '比较的两样东西有什么共同细节？可以把它写得更具体。',
+  一抹: '这道颜色或神情落在哪里，又怎样变化？',
+  嘴角勾起: '这个人物此刻为什么笑？可以用一句话或一个符合其习惯的动作来写。',
+  空气仿佛凝固: '留意停顿时仍能听见的声音，让读者自己感到紧张。',
+  眼中闪过: '旁人从视线的停留或躲闪中，能看出什么？',
+  淡淡一笑: '对方看到这个笑，会继续追问，还是收回原本要说的话？',
+  深吸一口气: '留意呼吸前后的动作，看看哪一个更能表现人物的犹豫或决心。',
+  心中涌起: '此刻人物最先想起哪件事？可以用这段记忆承接情绪。',
+};
+
+const proseClichePattern = new RegExp(
+  Object.keys(proseClicheTips)
+    .sort((a, b) => b.length - a.length)
+    .join('|'),
+  'gu',
+);
+
+export type ProseClicheHit = { phrase: string; count: number; offsets: number[]; tip: string };
+
+/** Offsets use UTF-16 code units, matching the chapter editor's document positions. */
+export function scanProseCliches(text: string): { hits: ProseClicheHit[]; total: number } {
+  const byPhrase = new Map<string, ProseClicheHit>();
+  let total = 0;
+  for (const match of text.matchAll(proseClichePattern)) {
+    const phrase = match[0];
+    let hit = byPhrase.get(phrase);
+    if (!hit) {
+      hit = { phrase, count: 0, offsets: [], tip: proseClicheTips[phrase] };
+      byPhrase.set(phrase, hit);
+    }
+    hit.offsets.push(match.index);
+    hit.count++;
+    total++;
+  }
+  return { hits: [...byPhrase.values()], total };
+}
+
 export type TimelineConflict = {
   id: string;
   kind: 'duplicate_order' | 'spatial_clash' | 'missing_order';

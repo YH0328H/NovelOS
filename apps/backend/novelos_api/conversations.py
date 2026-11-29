@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -177,6 +178,20 @@ def _detect_protected_approval(content: str, permissions: dict[str, Any]) -> dic
     return None
 
 
+def require_conversation_branch(db: Session, scope: dict[str, str], *, writable: bool) -> None:
+    archived = db.scalar(
+        text(
+            """SELECT p.archived FROM projects p JOIN branches b
+            ON b.project_id=p.id WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""
+        ),
+        scope,
+    )
+    if archived is None:
+        raise NotFound()
+    if archived and writable:
+        raise Forbidden()
+
+
 class ConversationService:
     def __init__(self, db: Database, actor: Principal, grant: Grant) -> None:
         actor.require(grant)
@@ -191,17 +206,7 @@ class ConversationService:
     def _guard(self, db: Session, command: Command) -> None:
         if self.grant.command is not command:
             raise Forbidden()
-        archived = db.scalar(
-            text(
-                """SELECT p.archived FROM projects p JOIN branches b
-                ON b.project_id=p.id WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""
-            ),
-            self.scope,
-        )
-        if archived is None:
-            raise NotFound()
-        if archived and command not in (Command.READ_CAPABILITY,):
-            raise Forbidden()
+        require_conversation_branch(db, self.scope, writable=command is not Command.READ_CAPABILITY)
 
     def _load_canon_baseline(self, db: Session) -> str:
         rows = db.execute(
@@ -295,6 +300,59 @@ class ConversationService:
             }
         )
 
+    def fork_thread(self, thread_id: str, *, up_to_seq: int, title: str | None = None) -> dict[str, Any]:
+        if type(up_to_seq) is not int or not 1 <= up_to_seq < 2**53:
+            raise ValueError("Invalid fork sequence")
+        if title is not None and not isinstance(title, str):
+            raise TypeError("Invalid fork title")
+
+        with self.db.session() as db:
+            db.execute(text("BEGIN IMMEDIATE"))
+            self._guard(db, Command.CONSULT_SPECIALIST)
+            params = {**self.scope, "source": thread_id, "cutoff": up_to_seq}
+            source = db.execute(text("""SELECT title,agent_role,permissions_json,context_limit
+                FROM conversation_threads
+                WHERE author_id=:author AND project_id=:project AND branch_id=:branch AND id=:source"""),
+                params).mappings().first()
+            if source is None:
+                raise NotFound()
+
+            turns = db.execute(text("""SELECT seq,role,content,thinking,steps_json,artifacts_json,
+                citations_json,approval_json,token_count,created_at FROM conversation_turns
+                WHERE author_id=:author AND thread_id=:source AND seq<=:cutoff ORDER BY seq"""),
+                params).mappings().all()
+            suffix = f"（分支 #{up_to_seq}）"
+            now = datetime.now(UTC).isoformat()
+            thread = {
+                **source,
+                "id": str(uuid4()),
+                "title": (title or "").strip()[:120] or source["title"][:120 - len(suffix)] + suffix,
+                "last_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "created_at": now,
+                "updated_at": now,
+            }
+            db.execute(text("""INSERT INTO conversation_threads
+                (author_id,project_id,branch_id,id,title,agent_role,permissions_json,context_limit,
+                 last_tokens,cache_read_tokens,cache_write_tokens,created_at,updated_at)
+                VALUES (:author,:project,:branch,:id,:title,:agent_role,:permissions_json,:context_limit,
+                        0,0,0,:created_at,:updated_at)"""), {**self.scope, **thread})
+            if turns:
+                db.execute(
+                    text("""INSERT INTO conversation_turns
+                        (author_id,thread_id,id,seq,role,content,thinking,steps_json,artifacts_json,
+                         citations_json,approval_json,token_count,compacted_into_id,created_at)
+                        VALUES (:author,:thread,:id,:seq,:role,:content,:thinking,:steps_json,:artifacts_json,
+                                :citations_json,:approval_json,:token_count,NULL,:created_at)"""),
+                    [
+                        {**turn, "author": self.scope["author"], "thread": thread["id"], "id": str(uuid4())}
+                        for turn in turns
+                    ],
+                )
+            db.commit()
+        return self._thread_view(thread)
+
     def delete_thread(self, thread_id: str) -> None:
         with self.db.session() as db:
             self._guard(db, Command.CONSULT_SPECIALIST)
@@ -379,6 +437,7 @@ class ConversationService:
         *,
         provider: ChannelProvider | None,
         citations: list[str] | None = None,
+        on_stream: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         clean = content.strip()
         if not clean or len(clean) > 32_000:
@@ -474,10 +533,14 @@ class ConversationService:
             steps.append({"title": "未检测到已绑定模型渠道（返回配置指引）", "status": "done"})
         else:
             steps.append({"title": f"调用 {provider.model}（缓存模板生效）", "status": "done"})
-            output = provider.chat(
-                system_text=planned.static_prefix,
-                messages=list(planned.messages),
-            )
+            if on_stream is None:
+                output = provider.chat(
+                    system_text=planned.static_prefix, messages=list(planned.messages),
+                )
+            else:
+                output = provider.chat_stream(
+                    system_text=planned.static_prefix, messages=list(planned.messages), on_event=on_stream,
+                )
             reply_text = output.text
             out_tokens = output.output_tokens or estimate_tokens(reply_text)
             cache_read = output.cache_read_tokens or 0

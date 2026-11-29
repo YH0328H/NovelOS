@@ -1,3 +1,4 @@
+import { FormCard, useConfirmAction } from './ui/ConfirmPopover';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkflowPack } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
@@ -58,6 +59,7 @@ const steps: Record<string, string> = {
 };
 
 export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boolean }) {
+  const { confirmAction, renderConfirmation } = useConfirmAction();
   const [items, setItems] = useState<WorkflowPack[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [current, setCurrent] = useState<WorkflowPack>();
@@ -105,12 +107,18 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
   }
 
   function select(pack?: WorkflowPack) {
-    if (dirty && !window.confirm('放弃未保存的工作流包修改？')) return;
-    setCurrent(pack);
-    setDraft(fields(pack));
-    setHistory(undefined);
-    setError('');
-    setNotice('');
+    confirmAction(
+      Boolean(dirty),
+      '放弃未保存的工作流包修改？',
+      () => {
+        setCurrent(pack);
+        setDraft(fields(pack));
+        setHistory(undefined);
+        setError('');
+        setNotice('');
+      },
+      '确认放弃',
+    );
   }
 
   function readHistory(version: number) {
@@ -150,6 +158,7 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
 
   return (
     <section aria-label="工作流包" aria-busy={busy} data-unsaved-work={dirty || undefined}>
+      {renderConfirmation(busy)}
       <h2>工作流包</h2>
       {busy && <p role="status">正在读取或保存工作流包…</p>}
       {notice && <p role="status">{notice}</p>}
@@ -208,10 +217,11 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                 if (!readOnly && dirty && draft.name.trim()) void run(save);
               }}
             >
-              <fieldset disabled={busy || readOnly}>
+              <FormCard heading="工作流配置">
                 <label>
                   名称
                   <input
+                    disabled={busy || readOnly}
                     required
                     maxLength={120}
                     value={draft.name}
@@ -221,6 +231,7 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                 <label>
                   任务类型
                   <select
+                    disabled={busy || readOnly}
                     value={
                       draft.graph.specialist_generate
                         ? 'specialist'
@@ -261,14 +272,21 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                       });
                     }}
                   >
-                    <option value="draft">生成草稿</option>
-                    <option value="analysis">正文分析</option>
-                    <option value="specialist">专业 Agent 分析</option>
+                    <option disabled={busy || readOnly} value="draft">
+                      生成草稿
+                    </option>
+                    <option disabled={busy || readOnly} value="analysis">
+                      正文分析
+                    </option>
+                    <option disabled={busy || readOnly} value="specialist">
+                      专业 Agent 分析
+                    </option>
                   </select>
                 </label>
                 {draft.graph.specialist_generate ? (
                   <label>
                     <input
+                      disabled={busy || readOnly}
                       type="checkbox"
                       checked={!!draft.graph.specialist_assess}
                       onChange={(event) =>
@@ -289,6 +307,7 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                   (['style', 'research'] as const).map((step) => (
                     <label key={step}>
                       <input
+                        disabled={busy || readOnly}
                         type="checkbox"
                         checked={!!draft.graph[step]}
                         onChange={(event) =>
@@ -307,8 +326,7 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                   .map(
                     (step, _, active) =>
                       active.length > 1 && (
-                        <fieldset key={step}>
-                          <legend>{steps[step]}的额外前置步骤</legend>
+                        <FormCard heading={<>{steps[step]}的额外前置步骤</>} key={step}>
                           {active
                             .filter((key) => key !== step)
                             .map((key) => {
@@ -318,7 +336,11 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                                   <input
                                     type="checkbox"
                                     checked={checked}
-                                    disabled={!checked && reaches(draft.graph, key, step)}
+                                    disabled={
+                                      busy ||
+                                      readOnly ||
+                                      (!checked && reaches(draft.graph, key, step))
+                                    }
                                     onChange={(event) =>
                                       setDraft({
                                         ...draft,
@@ -337,11 +359,12 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                                 </label>
                               );
                             })}
-                        </fieldset>
+                        </FormCard>
                       ),
                   )}
                 <label>
                   <input
+                    disabled={busy || readOnly}
                     type="checkbox"
                     checked={draft.enabled}
                     onChange={(event) =>
@@ -351,9 +374,11 @@ export function WorkflowPacks({ scope, readOnly }: { scope: Scope; readOnly: boo
                   启用新任务调用
                 </label>
                 {!readOnly && (
-                  <button disabled={!dirty || !draft.name.trim()}>保存工作流版本</button>
+                  <button disabled={busy || readOnly || !dirty || !draft.name.trim()}>
+                    保存工作流版本
+                  </button>
                 )}
-              </fieldset>
+              </FormCard>
             </form>
             <Graph graph={draft.graph} />
             {current && current.version > 1 && (

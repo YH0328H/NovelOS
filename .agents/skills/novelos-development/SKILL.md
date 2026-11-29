@@ -11,7 +11,7 @@ description: 在 NovelOS 仓库中按阶段计划、实施、验证和交付工�
 
 1. **识别任务。** 明确目标、所属阶段、交付物和验收标准，区分只读调查、计划、实施和阶段验收。记录作者已授权与明确禁止的事项；任务书中列出某项工作不等于允许现在执行。
 2. **只读检查。** 核对 Git 分支、HEAD、暂存区、未暂存与未跟踪文件；检查相关模块、依赖和实际可用的工具。标记用户既有改动，避免覆盖；不从历史报告推断当前环境已验证。
-3. **读取依据。** 以[根指令](../../../AGENTS.md)和[规范索引](../../../docs/specifications/README.md)为入口，按索引顺序阅读相关规范，核对相关 [ADR](../../../docs/architecture/decisions/)、[统一设计规范](../../../docs/design/NOVELOS_DESIGN_SYSTEM_AND_UX_SPEC.md)、[工程规范](../../../docs/development/ENGINEERING_STANDARDS.md)和模块文件。以 [06 开发任务书](../../../docs/specifications/06_NOVELOS_AI_CODING_AGENT_DEVELOPMENT_TASKBOOK_V1.md)确定阶段任务与完成定义。
+3. **读取依据。** 以[根指令](../../../AGENTS.md)和[规范索引](../../../docs/specifications/README.md)为入口，按索引顺序阅读相关规范，核对相关 [ADR](../../../docs/architecture/decisions/)、[统一设计规范](../../../docs/design/NOVELOS_DESIGN_SYSTEM_AND_UX_SPEC.md)、[工程规范](../../../docs/development/ENGINEERING_STANDARDS.md)和模块文件。以 [08 当前任务拆分书](../../../docs/specifications/08_NOVELOS_V2_1_BENCHMARK_AND_TASK_BREAKDOWN.md)确定阶段任务与完成定义。
 4. **先计划，再改动。** 给出文件级计划、依据、验证方式、风险和回退方案。重点核对变更是否影响隔离、审批、正式提交、契约、依赖或当前阶段门槛。涉及新增依赖时先说明用途、兼容性、来源及回退。
 5. **处理审批。** 遇核心规范冲突、缺失契约或重大风险，暂停相关实现，记录证据、影响、替代方案与建议，需要设计决策时提交 ADR 建议，等作者批准。超范围操作、待批准的阶段任务不得先做后报；已明确授权的工作可按计划实施，不把授权扩展到其他操作。
 

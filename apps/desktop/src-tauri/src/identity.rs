@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tauri::{Emitter, Manager};
+use tauri::ipc::{Channel, JavaScriptChannelId};
+use tauri::Manager;
 
 const FRAME_LIMIT: u64 = 2 * 1024 * 1024;
 const UNAVAILABLE: &str = "IDENTITY_UNAVAILABLE";
@@ -98,6 +99,7 @@ struct Pipe {
     child: Child,
     input: Option<ChildStdin>,
     replies: mpsc::Receiver<Value>,
+    stream_target: Arc<Mutex<Option<Channel<Value>>>>,
     #[cfg(windows)]
     _job: backend_job::BackendJob,
 }
@@ -130,7 +132,8 @@ impl Pipe {
         let input = child.stdin.take().expect("configured stdin pipe");
         let output = child.stdout.take().expect("configured stdout pipe");
         let (tx, replies) = mpsc::sync_channel(1);
-        let emitter = app.clone();
+        let stream_target = Arc::new(Mutex::new(None::<Channel<Value>>));
+        let reader_target = Arc::clone(&stream_target);
         std::thread::spawn(move || {
             let mut output = BufReader::new(output);
             loop {
@@ -147,7 +150,11 @@ impl Pipe {
                     break;
                 };
                 if value.get("stream") == Some(&Value::Bool(true)) {
-                    let _ = emitter.emit("novelos://stream", value);
+                    // Only the current invoke's WebView receives streamed content.
+                    let channel = reader_target.lock().ok().and_then(|target| target.clone());
+                    if let Some(channel) = channel {
+                        let _ = channel.send(value);
+                    }
                     continue;
                 }
                 if tx.send(value).is_err() {
@@ -159,17 +166,27 @@ impl Pipe {
             child,
             input: Some(input),
             replies,
+            stream_target,
             #[cfg(windows)]
             _job: job,
         })
     }
 
     fn call(&mut self, message: Value) -> Result<Value, &'static str> {
+        self.call_with_stream(message, None)
+    }
+
+    fn call_with_stream(
+        &mut self,
+        message: Value,
+        stream: Option<Channel<Value>>,
+    ) -> Result<Value, &'static str> {
         let timeout = match (message["op"].as_str(), message["request"]["op"].as_str()) {
             (Some("begin"), _) => 30,
             (_, Some("backup.create" | "backup.restore" | "project.list")) => 300,
             (_, Some("model.test" | "model.fetchModels" | "model.channelTest")) => 75,
-            (_, Some("chat.send" | "chat.compact")) => 120,
+            (_, Some("chat.send" | "director.dispatch")) => 210,
+            (_, Some("chat.compact")) => 120,
             _ => 15,
         };
         let input = self.input.as_mut().ok_or(UNAVAILABLE)?;
@@ -177,10 +194,17 @@ impl Pipe {
         if wire.len() as u64 > FRAME_LIMIT {
             return Err("INVALID_REQUEST");
         }
-        input.write_all(wire.as_bytes()).map_err(|_| UNAVAILABLE)?;
-        self.replies
-            .recv_timeout(Duration::from_secs(timeout))
+        *self.stream_target.lock().map_err(|_| UNAVAILABLE)? = stream;
+        let result = input
+            .write_all(wire.as_bytes())
             .map_err(|_| UNAVAILABLE)
+            .and_then(|_| {
+                self.replies
+                    .recv_timeout(Duration::from_secs(timeout))
+                    .map_err(|_| UNAVAILABLE)
+            });
+        *self.stream_target.lock().map_err(|_| UNAVAILABLE)? = None;
+        result
     }
 }
 
@@ -217,12 +241,21 @@ impl Host {
         }
     }
 
-    fn workspace(&mut self, window: &str, request: Value) -> Result<Value, &'static str> {
+    fn workspace(
+        &mut self,
+        window: &str,
+        request: Value,
+        stream: Option<Channel<Value>>,
+    ) -> Result<Value, &'static str> {
         let restores_workspace = request["op"] == "backup.restore";
         let token = self.credentials.get(window).ok_or("SESSION_REQUIRED")?;
         let message =
             json!({"window": window, "op": "workspace", "credential": token, "request": request});
-        let result = self.pipe.as_mut().ok_or(UNAVAILABLE)?.call(message);
+        let result = self
+            .pipe
+            .as_mut()
+            .ok_or(UNAVAILABLE)?
+            .call_with_stream(message, stream);
         if result == Err(UNAVAILABLE) {
             self.credentials.clear();
             self.pipe = None;
@@ -333,6 +366,7 @@ pub async fn desktop_identity(
     state: tauri::State<'_, Shared>,
     action: String,
     request: Option<Value>,
+    stream: Option<String>,
 ) -> Result<Value, &'static str> {
     let url = webview.url().map_err(|_| "IDENTITY_ORIGIN_DENIED")?;
     if !cfg!(feature = "custom-protocol")
@@ -344,11 +378,27 @@ pub async fn desktop_identity(
     }
     let label = webview.label().to_owned();
     let app = webview.app_handle().clone();
+    let stream = match stream {
+        Some(id)
+            if action == "workspace"
+                && matches!(
+                    request.as_ref().and_then(|value| value["op"].as_str()),
+                    Some("chat.send" | "director.dispatch")
+                ) =>
+        {
+            let id = id
+                .parse::<JavaScriptChannelId>()
+                .map_err(|_| "INVALID_REQUEST")?;
+            Some(id.channel_on(webview.as_ref().clone()))
+        }
+        Some(_) => return Err("INVALID_REQUEST"),
+        None => None,
+    };
     let shared = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut host = shared.lock().map_err(|_| UNAVAILABLE)?;
         match (action.as_str(), request) {
-            ("workspace", Some(request)) => host.workspace(&label, request),
+            ("workspace", Some(request)) => host.workspace(&label, request, stream),
             ("workspace", None) | (_, Some(_)) => Err("INVALID_REQUEST"),
             (_, None) => host.request(Some(&app), &label, &action),
         }
