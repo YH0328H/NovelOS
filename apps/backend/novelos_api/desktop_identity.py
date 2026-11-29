@@ -18,13 +18,18 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from alembic.util.exc import CommandError
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from novelos_api.chapter_context import context_cache, default_cache_capacity
 from novelos_api.chapter_writer import WRITER_CONTEXT_BUDGET, parse_task_style
 from novelos_api.command_overview import overview
 from novelos_api.connector_calls import AlreadySubmitted
-from novelos_api.conversations import BUILTIN_AGENTS, ConversationService
+from novelos_api.conversations import (
+    BUILTIN_AGENTS,
+    ConversationService,
+    require_conversation_branch,
+)
 from novelos_api.core.database import Database
 from novelos_api.core.local_secret import protect, unprotect
 from novelos_api.creative_ecosystem import (
@@ -1197,6 +1202,31 @@ def _request(
                     req = call.request
                     if call.op == "lorebook.list":
                         return {"ok": True, "data": lb.list_entries()}
+                    if call.op == "lorebook.progressions":
+                        scope = {
+                            "author": str(principal.author_id),
+                            "project": str(call.grant.project_id),
+                            "branch": str(call.grant.branch_id),
+                        }
+                        with db.session() as session:
+                            require_conversation_branch(session, scope, writable=False)
+                            rows = session.execute(text("""WITH entry AS (
+                                SELECT title,keys_json,secondary_keys_json FROM lorebook_entries
+                                WHERE author_id=:author AND project_id=:project AND branch_id=:branch AND id=:id
+                            ), terms AS (
+                                SELECT title AS term FROM entry
+                                UNION SELECT value FROM entry,json_each(keys_json)
+                                UNION SELECT value FROM entry,json_each(secondary_keys_json)
+                            )
+                            SELECT id, source_entity AS sourceEntity, relation, target_entity AS targetEntity,
+                                valid_from_chapter AS validFromChapter, valid_to_chapter AS validToChapter
+                            FROM temporal_edges
+                            WHERE author_id=:author AND project_id=:project AND branch_id=:branch
+                                AND EXISTS (SELECT 1 FROM terms WHERE term<>'' AND (
+                                    instr(lower(source_entity),lower(term))>0 OR
+                                    instr(lower(target_entity),lower(term))>0))
+                            ORDER BY valid_from_chapter,id"""), {**scope, "id": str(_id(req["id"]))}).mappings()
+                            return {"ok": True, "data": [dict(row) for row in rows]}
                     if call.op == "lorebook.save":
                         return {"ok": True, "data": lb.save_entry(req)}
                     if call.op == "lorebook.delete":
@@ -1213,6 +1243,17 @@ def _request(
                 if call.op.startswith("memgraph."):
                     mg = MemoryGraphService(db, principal, call.grant)
                     req = call.request
+                    if call.op == "memgraph.foreshadowingBoard":
+                        return {"ok": True, "data": mg.foreshadowing_board()}
+                    if call.op == "memgraph.digestChapter":
+                        try:
+                            digest_provider = sessions.channel_provider("chat")
+                        except (ModelError, ValueError):
+                            digest_provider = None
+                        return {"ok": True, "data": mg.digest_chapter(
+                            chapter_num=req["chapterNum"], chapter_title=req["chapterTitle"],
+                            content=req["content"], provider=digest_provider,
+                        )}
                     if call.op == "memgraph.atomsList":
                         return {"ok": True, "data": mg.list_atoms(req.get("tier"))}
                     if call.op == "memgraph.atomSave":
@@ -1371,6 +1412,12 @@ def _request(
                         }
                     if call.op == "chat.threadRead":
                         return {"ok": True, "data": svc.read_thread(str(req["threadId"]))}
+                    if call.op == "chat.threadFork":
+                        return {"ok": True, "data": svc.fork_thread(
+                            str(_id(req["threadId"])),
+                            up_to_seq=_integer(req["upToSeq"], 1),
+                            title=req.get("title"),
+                        )}
                     if call.op == "chat.threadDelete":
                         svc.delete_thread(str(req["threadId"]))
                         return {"ok": True, "data": None}

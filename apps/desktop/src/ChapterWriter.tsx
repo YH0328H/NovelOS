@@ -22,6 +22,7 @@ import type {
   WritingSkill,
 } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
+import { useToast } from './ui/ToastProvider';
 import { ChapterContinuity, ContextManifestSummary, ContextSources } from './ChapterContinuity';
 import { EntityCanon } from './EntityCanon';
 import { StyleProfile } from './StyleProfile';
@@ -156,6 +157,8 @@ export function ChapterWriter({
   metaSlot?: ReactNode;
 }) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('context');
+  const toast = useToast();
+  const [digesting, setDigesting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [editorFont, setEditorFont] = useState<'sm' | 'md' | 'lg'>('md');
   const [editorSerif, setEditorSerif] = useState(false);
@@ -198,6 +201,24 @@ export function ChapterWriter({
     { writerJobId: string; blueprint?: Receipt['blueprint'] } | { workflowId: string }
   >();
   const [manuscript, setManuscript] = useState('');
+  async function digestChapter() {
+    setDigesting(true);
+    try {
+      const chapter = await workspace('story.read', target);
+      const result = await workspace('memgraph.digestChapter', {
+        projectId: target.projectId,
+        branchId: target.branchId,
+        chapterNum: Math.max(1, chapter.order ?? 1),
+        chapterTitle: title,
+        content: manuscript.slice(0, 12000),
+      });
+      toast.push(result.summary, { tone: 'success' });
+    } catch (cause) {
+      toast.push(explain(cause), { tone: 'error' });
+    } finally {
+      setDigesting(false);
+    }
+  }
   const [saving, setSaving] = useState(false);
   const [autosave, setAutosave] = useState(() => preferenceEnabled(AUTOSAVE_KEY));
   const [automaticSave, setAutomaticSave] = useState(false);
@@ -1185,6 +1206,16 @@ export function ChapterWriter({
               >
                 <Save size={13} strokeWidth={1.6} aria-hidden="true" />
                 <span>{saving ? '保存中…' : '保存 (Ctrl+S)'}</span>
+              </button>
+            )}
+            {!readOnly && chapterReady && (
+              <button
+                type="button"
+                className="swiss-btn"
+                disabled={digesting || composing || !manuscript.trim()}
+                onClick={() => void digestChapter()}
+              >
+                {digesting ? '整理中…' : '章后防吃书整理'}
               </button>
             )}
             {saved && saved.revision > 0 && (

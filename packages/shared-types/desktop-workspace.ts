@@ -495,6 +495,10 @@ export interface DesktopOperations {
     },
     DesktopOperations['chat.threadList'][1][number],
   ];
+  'chat.threadFork': [
+    BranchScope & { threadId: string; upToSeq: number; title?: string },
+    DesktopOperations['chat.threadList'][1][number],
+  ];
   'chat.threadRead': [
     BranchScope & { threadId: string },
     {
@@ -593,6 +597,10 @@ export interface DesktopOperations {
     DesktopOperations['lorebook.list'][1][number],
   ];
   'lorebook.delete': [BranchScope & { id: string }, null];
+  'lorebook.progressions': [
+    BranchScope & { id: string },
+    Pick<DesktopOperations['memgraph.edgesList'][1][number], 'id' | 'sourceEntity' | 'relation' | 'targetEntity' | 'validFromChapter' | 'validToChapter'>[],
+  ];
   'lorebook.activate': [
     BranchScope & { sampleText: string; totalBudget?: number },
     {
@@ -622,6 +630,8 @@ export interface DesktopOperations {
       updatedAt: string;
     }[],
   ];
+  'memgraph.foreshadowingBoard': [BranchScope, { latestChapter: number; items: { id: string; title: string; content: string; chapterNum: number }[] }];
+  'memgraph.digestChapter': [BranchScope & { chapterNum: number; chapterTitle: string; content: string }, { provider: string; model: string; createdEdges: number; invalidatedEdges: number; newForeshadowingCount: number; resolvedForeshadowingCount: number; summary: string }];
   'memgraph.atomSave': [
     BranchScope & {
       id?: string;

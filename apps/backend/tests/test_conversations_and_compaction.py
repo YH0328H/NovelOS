@@ -116,3 +116,61 @@ def test_conversation_rpc_lifecycle_compaction_and_archive_guard(tmp_path: Path)
         assert denied["error"] == "FORBIDDEN"
     finally:
         sessions.close()
+
+
+def test_thread_fork_isolates_future_turns_and_rejects_cross_branch(tmp_path: Path) -> None:
+    sessions = DesktopSessions(Profile(tmp_path.resolve()))
+    token, _ = sessions.issue("main", None)
+
+    def rpc(op: str, **fields: object) -> dict[str, Any]:
+        return _request(sessions, {"op": "workspace", "window": "main", "credential": token,
+                                  "request": {"op": op, **fields}})
+
+    def scoped_project(name: str) -> dict[str, str]:
+        project = rpc("project.create", name=name, commandId=str(uuid4()))["data"]
+        return {"projectId": str(project["project_id"]), "branchId": str(project["branch_id"])}
+
+    try:
+        scope = scoped_project("分叉测试")
+        source = rpc("chat.threadCreate", **scope, title="主线", agentRole="world",
+                     permissions={"autoCompact": False}, contextLimit=8192)["data"]
+        tid = source["id"]
+        assert rpc("chat.send", **scope, threadId=tid, content="共同开篇", citations=["引文"])["ok"]
+        assert rpc("chat.send", **scope, threadId=tid, content="仅原线程的后续")["ok"]
+        original = rpc("chat.compact", **scope, threadId=tid, keepRecent=1)["data"]
+        assert original["turns"][0]["compactedIntoId"] is not None
+
+        fork = rpc("chat.threadFork", **scope, threadId=tid, upToSeq=2)["data"]
+        assert fork["id"] != tid and fork["title"] == "主线（分支 #2）"
+        for key in ("agentRole", "permissions", "contextLimit"):
+            assert fork[key] == source[key]
+        copied = rpc("chat.threadRead", **scope, threadId=fork["id"])["data"]
+        assert copied["checkpoints"] == []
+        assert len(copied["turns"]) == 2
+        for before, after in zip(original["turns"][:2], copied["turns"], strict=True):
+            assert after["id"] != before["id"]
+            assert after == {**before, "id": after["id"], "compactedIntoId": None}
+
+        assert rpc("chat.send", **scope, threadId=fork["id"], content="仅新线程的后续")["ok"]
+        assert rpc("chat.send", **scope, threadId=tid, content="原线程继续")["ok"]
+        for thread_id, expected in (
+            (tid, ["共同开篇", "仅原线程的后续", "原线程继续"]),
+            (fork["id"], ["共同开篇", "仅新线程的后续"]),
+        ):
+            turns = rpc("chat.threadRead", **scope, threadId=thread_id)["data"]["turns"]
+            assert [turn["content"] for turn in turns if turn["role"] == "user"] == expected
+
+        branch = rpc("branch.create", projectId=scope["projectId"], name="其他分支",
+                     expected=1, commandId=str(uuid4()))["data"]
+        other_branch = {**scope, "branchId": str(branch["branch_id"])}
+        for foreign in (other_branch, scoped_project("其他作品")):
+            assert rpc("chat.threadFork", **foreign, threadId=tid, upToSeq=2) == {
+                "ok": False, "error": "NOT_FOUND"}
+            assert rpc("chat.threadList", **foreign)["data"] == []
+
+        assert rpc("project.archive", projectId=scope["projectId"], expected=1,
+                   confirmed=True, commandId=str(uuid4()))["ok"]
+        assert rpc("chat.threadFork", **scope, threadId=tid, upToSeq=2) == {
+            "ok": False, "error": "FORBIDDEN"}
+    finally:
+        sessions.close()

@@ -46,6 +46,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
   const writable = mode === 'act' && !readOnly;
   const [sending, setSending] = useState(false);
   const [compacting, setCompacting] = useState(false);
+  const [forkingSeq, setForkingSeq] = useState<number>();
   const [error, setError] = useState('');
 
   const [showCheckpoints, setShowCheckpoints] = useState(false);
@@ -133,6 +134,44 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
       setDetail(loaded);
     } catch (cause) {
       setError(explain(cause));
+    }
+  }
+
+  async function forkThread(upToSeq: number) {
+    if (
+      !scope ||
+      !writable ||
+      !activeThreadId ||
+      detail?.thread.id !== activeThreadId ||
+      forkingSeq !== undefined
+    )
+      return;
+    setForkingSeq(upToSeq);
+    setError('');
+    try {
+      const fork = await workspace('chat.threadFork', {
+        ...scope,
+        threadId: activeThreadId,
+        upToSeq,
+      });
+      if (currentTarget.current !== target) return;
+      const [list, loaded] = await Promise.all([
+        workspace('chat.threadList', scope),
+        workspace('chat.threadRead', { ...scope, threadId: fork.id }),
+      ]);
+      if (currentTarget.current !== target) return;
+      setThreads(list);
+      setDetail(loaded);
+      setActiveThreadId(fork.id);
+      setActiveArtifactId(null);
+      setEditingCpId(null);
+      setInput('');
+      toast.push(`已从第 #${upToSeq} 轮创建独立分支，原线程不受影响`, { tone: 'success' });
+      inputRef.current?.focus();
+    } catch (cause) {
+      if (currentTarget.current === target) setError(explain(cause));
+    } finally {
+      setForkingSeq(undefined);
     }
   }
 
@@ -542,6 +581,27 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                             #{turn.seq} · {turn.tokenCount} tok
                             {turn.compactedIntoId ? ' · 已压入检查点' : ''}
                           </span>
+                          <button
+                            type="button"
+                            className="swiss-btn"
+                            style={{ marginInlineStart: 'auto' }}
+                            disabled={
+                              !writable ||
+                              sending ||
+                              compacting ||
+                              forkingSeq !== undefined ||
+                              detail.thread.id !== activeThreadId
+                            }
+                            title={
+                              mode === 'plan' && !readOnly
+                                ? '切换到 Act 模式后可创建分叉'
+                                : undefined
+                            }
+                            aria-label={`从第 #${turn.seq} 轮分叉`}
+                            onClick={() => void forkThread(turn.seq)}
+                          >
+                            {forkingSeq === turn.seq ? '正在分叉…' : '从此处分叉'}
+                          </button>
                         </div>
 
                         {turn.steps.length > 0 && (

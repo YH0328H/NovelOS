@@ -300,6 +300,59 @@ class ConversationService:
             }
         )
 
+    def fork_thread(self, thread_id: str, *, up_to_seq: int, title: str | None = None) -> dict[str, Any]:
+        if type(up_to_seq) is not int or not 1 <= up_to_seq < 2**53:
+            raise ValueError("Invalid fork sequence")
+        if title is not None and not isinstance(title, str):
+            raise TypeError("Invalid fork title")
+
+        with self.db.session() as db:
+            db.execute(text("BEGIN IMMEDIATE"))
+            self._guard(db, Command.CONSULT_SPECIALIST)
+            params = {**self.scope, "source": thread_id, "cutoff": up_to_seq}
+            source = db.execute(text("""SELECT title,agent_role,permissions_json,context_limit
+                FROM conversation_threads
+                WHERE author_id=:author AND project_id=:project AND branch_id=:branch AND id=:source"""),
+                params).mappings().first()
+            if source is None:
+                raise NotFound()
+
+            turns = db.execute(text("""SELECT seq,role,content,thinking,steps_json,artifacts_json,
+                citations_json,approval_json,token_count,created_at FROM conversation_turns
+                WHERE author_id=:author AND thread_id=:source AND seq<=:cutoff ORDER BY seq"""),
+                params).mappings().all()
+            suffix = f"（分支 #{up_to_seq}）"
+            now = datetime.now(UTC).isoformat()
+            thread = {
+                **source,
+                "id": str(uuid4()),
+                "title": (title or "").strip()[:120] or source["title"][:120 - len(suffix)] + suffix,
+                "last_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "created_at": now,
+                "updated_at": now,
+            }
+            db.execute(text("""INSERT INTO conversation_threads
+                (author_id,project_id,branch_id,id,title,agent_role,permissions_json,context_limit,
+                 last_tokens,cache_read_tokens,cache_write_tokens,created_at,updated_at)
+                VALUES (:author,:project,:branch,:id,:title,:agent_role,:permissions_json,:context_limit,
+                        0,0,0,:created_at,:updated_at)"""), {**self.scope, **thread})
+            if turns:
+                db.execute(
+                    text("""INSERT INTO conversation_turns
+                        (author_id,thread_id,id,seq,role,content,thinking,steps_json,artifacts_json,
+                         citations_json,approval_json,token_count,compacted_into_id,created_at)
+                        VALUES (:author,:thread,:id,:seq,:role,:content,:thinking,:steps_json,:artifacts_json,
+                                :citations_json,:approval_json,:token_count,NULL,:created_at)"""),
+                    [
+                        {**turn, "author": self.scope["author"], "thread": thread["id"], "id": str(uuid4())}
+                        for turn in turns
+                    ],
+                )
+            db.commit()
+        return self._thread_view(thread)
+
     def delete_thread(self, thread_id: str) -> None:
         with self.db.session() as db:
             self._guard(db, Command.CONSULT_SPECIALIST)

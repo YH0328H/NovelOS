@@ -363,6 +363,28 @@ export function DirectorHomeChat({
   const { preview, run } = useWorkspaceStream();
   const scopeKey = scope ? `${scope.projectId}/${scope.branchId}` : undefined;
   const currentScope = useRef(scopeKey);
+  const [pendingCount, setPendingCount] = useState<number>();
+  useEffect(() => {
+    setPendingCount(undefined);
+    if (!active || !scope) return;
+    let current = true;
+    const key = `foreshadowing:${scopeKey}`;
+    const preset = sessionStorage.getItem(key);
+    if (preset) {
+      setInput(preset);
+      sessionStorage.removeItem(key);
+    }
+    void workspace('memgraph.foreshadowingBoard', scope)
+      .then((board) => {
+        if (current) setPendingCount(board.items.length);
+      })
+      .catch(() => {
+        if (current) setPendingCount(undefined);
+      });
+    return () => {
+      current = false;
+    };
+  }, [active, scopeKey]);
   const { history, review, record, planningBrief } = useDirectorReview(scopeKey);
   const busy = sending || dispatching;
   const toggleMode = () => setMode((current) => (current === 'plan' ? 'act' : 'plan'));
@@ -569,6 +591,9 @@ export function DirectorHomeChat({
           border: '1px solid var(--accent-primary)',
         }}
       >
+        {pendingCount !== undefined && (
+          <small className="work-note">待回收伏笔：{pendingCount} 条</small>
+        )}
         <textarea
           ref={inputRef}
           rows={turns.length === 0 ? 5 : 3}
