@@ -40,6 +40,7 @@ from novelos_api.desktop_workspace import (
     _integer,
     open_workspace,
 )
+from novelos_api.director_orchestrator import DirectorOrchestrator
 from novelos_api.lorebook_engine import LorebookService
 from novelos_api.mcp_catalog import CatalogUnavailable, ToolChanged
 from novelos_api.mcp_runtime import McpServerService
@@ -1278,6 +1279,21 @@ def _request(
                     if call.op == "skills.delete":
                         sk.delete_skill(str(req["id"]))
                         return {"ok": True, "data": None}
+                if call.op.startswith("director."):
+                    director = DirectorOrchestrator(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "director.dispatch":
+                        provider = sessions.channel_provider("chat")
+                        return {
+                            "ok": True,
+                            "data": director.dispatch(
+                                brief=str(req.get("brief") or ""),
+                                thread_id=str(req["threadId"]) if req.get("threadId") else None,
+                                provider=provider,
+                            ),
+                        }
+                    if call.op == "director.apply":
+                        return {"ok": True, "data": director.apply(list(req["tasks"]))}
                 if call.op.startswith("chat."):
                     svc = ConversationService(db, principal, call.grant)
                     req = call.request

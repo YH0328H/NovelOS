@@ -89,6 +89,9 @@ const SwimlaneTimeline = lazy(() =>
 const CoworkSkillHub = lazy(() =>
   import('./ui/CoworkSkillHub').then((m) => ({ default: m.CoworkSkillHub })),
 );
+const DirectorHomeChat = lazy(() =>
+  import('./ui/DirectorHomeChat').then((m) => ({ default: m.DirectorHomeChat })),
+);
 import {
   applySkin,
   COCKPIT_MODES,
@@ -148,6 +151,7 @@ export function Workspace({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [systemExpanded, setSystemExpanded] = useState(true);
   const [agentView, setAgentView] = useState<'chat' | 'batch'>('chat');
+  const [overviewMode, setOverviewMode] = useState<'director' | 'spatial'>('director');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sideChatOpen, setSideChatOpen] = useState(false);
@@ -846,9 +850,52 @@ export function Workspace({
               </div>
             )}
 
+            {!visible && overviewMode === 'director' && (
+              <Suspense
+                fallback={
+                  <div className="muted" style={{ padding: 24 }}>
+                    正在加载总导演主控台…
+                  </div>
+                }
+              >
+                <DirectorHomeChat
+                  active={active}
+                  scope={active ? scope : undefined}
+                  projectName={project?.name}
+                  branchName={branch?.name}
+                  readOnly={archived}
+                  onConnect={() => void run(connect)}
+                  onQuickCreateProject={async (name) => {
+                    const receipt = await mutate(['project.create', name], (commandId) =>
+                      workspace('project.create', { commandId, name }),
+                    );
+                    const list = await workspace('project.list', {});
+                    setProjects(list);
+                    const created = list.find((item) => item.id === receipt.project_id);
+                    if (created) await enter(created);
+                    if (!receipt.branch_id) return undefined;
+                    return { projectId: receipt.project_id, branchId: receipt.branch_id };
+                  }}
+                  onOpenSpatial={() => setOverviewMode('spatial')}
+                />
+              </Suspense>
+            )}
+
+            {!visible && overviewMode === 'spatial' && (
+              <div style={{ padding: '12px 20px 0', display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => setOverviewMode('director')}
+                >
+                  返回总导演主控对话
+                </button>
+              </div>
+            )}
+
             <SpatialHome
               key={active ? `${project?.id ?? ''}:${branch?.id ?? ''}` : 'disconnected'}
-              visible={!visible}
+              visible={!visible && overviewMode === 'spatial'}
               active={active}
               scopeLabel={scopeLabel}
               projects={active ? projects : []}

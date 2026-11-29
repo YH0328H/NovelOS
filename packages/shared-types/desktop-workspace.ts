@@ -878,6 +878,38 @@ export interface DesktopOperations {
     { filename: string; markdown: string },
   ];
   'skills.delete': [BranchScope & { id: string }, null];
+  'director.dispatch': [
+    BranchScope & { brief?: string; threadId?: string },
+    {
+      directorNote: string;
+      provider: string;
+      model: string;
+      tasks: {
+        id: string;
+        agentRole: 'world' | 'character' | 'plot' | 'memory' | 'writer';
+        agentName: string;
+        targetModule: 'lorebook' | 'swimlane' | 'memgraph_atom' | 'memgraph_edge' | 'draft';
+        moduleLabel: string;
+        title: string;
+        summary: string;
+        payload: Record<string, unknown>;
+      }[];
+    },
+  ];
+  'director.apply': [
+    BranchScope & {
+      tasks: {
+        targetModule: string;
+        title: string;
+        payload: Record<string, unknown>;
+      }[];
+    },
+    {
+      totalApplied: number;
+      counts: Record<string, number>;
+      appliedItems: { module: string; title: string }[];
+    },
+  ];
   'story.head': [BranchScope & { id: string }, StoryDraftRevision];
   'backup.list': [Record<string, never>, { id: string; createdAt: string }[]];
   'backup.create': [Record<string, never>, { id: string }];

@@ -1,7 +1,7 @@
 import type { StoryKind } from '../../../packages/shared-types/desktop-workspace';
 
 export const navigation = [
-  ['overview', '空间总览'],
+  ['overview', '总导演对话'],
   ['projects', '作品库'],
   ['studio', '创作工作室'],
   ['writing', '写作工作台'],

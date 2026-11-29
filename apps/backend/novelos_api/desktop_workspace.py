@@ -165,6 +165,8 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "skills.importMarkdown": (Command.WRITE_CAPABILITY, {*_BRANCH, "markdown"}),
     "skills.exportMarkdown": (Command.READ_CAPABILITY, {*_BRANCH, "id"}),
     "skills.delete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "director.dispatch": (Command.CONSULT_SPECIALIST, _BRANCH),
+    "director.apply": (Command.WRITE_CAPABILITY, {*_BRANCH, "tasks"}),
     "backup.list": (Command.LIST_BACKUPS, set()),
     "backup.create": (Command.CREATE_BACKUP, set()),
     "backup.restore": (Command.RESTORE_BACKUP, {"id", "confirmed"}),
@@ -492,6 +494,8 @@ class WorkspaceCall:
             optional = {"label"}
         if self.op == "skills.importMarkdown":
             optional = {"id"}
+        if self.op == "director.dispatch":
+            optional = {"brief", "threadId"}
         if self.op == "proposal.create":
             optional = {"expected"}
         if self.op == "workflow.start":
