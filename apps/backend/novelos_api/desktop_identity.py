@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import TextIOWrapper
 from os import getenv
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
@@ -1067,12 +1068,55 @@ class DesktopSessions:
         self._saved_remote_leases.clear()
 
 
+def _ghost_complete(
+    sessions: DesktopSessions, db: Database, principal: Principal, call: WorkspaceCall
+) -> dict[str, str]:
+    before = call.request["beforeCursor"]
+    after = call.request.get("afterCursor", "")
+    title = call.request.get("chapterTitle", "")
+    if not isinstance(before, str) or not isinstance(after, str) or not isinstance(title, str):
+        raise TypeError("Invalid writer context")
+    before = before[-800:]
+    activation = LorebookService(db, principal, call.grant).simulate_activation(
+        before, total_budget=1024
+    )
+    # Activation charges each entry its token allowance even when its stored text is longer.
+    lore = "\n".join(
+        hit["content"][: hit["tokens"] * 3 // 2] for hit in activation["activated"]
+    )
+    offline = {"suggestion": "", "provider": "offline", "model": "none"}
+    try:
+        provider = sessions.channel_provider("writer")
+        if provider is None:
+            return offline
+        response = provider.chat(
+            system_text=(
+                "请沿用作者的语言、叙述视角和文风，在光标处自然续写一至两句。"
+                "参考命中的世界书设定并衔接后文。只输出可直接插入的正文，"
+                "不重复已有文本，不加标题、说明、引号包装或 Markdown。"
+            ),
+            messages=[{"role": "user", "content": (
+                f"章节标题：{title[:160]}\n世界书设定：\n{lore}\n"
+                f"光标前正文：\n{before}\n光标后正文：\n{after[:240]}"
+            )}],
+            max_output_tokens=160,
+            timeout=8.0,
+        )
+        suggestion = response.text
+        if not suggestion.strip():
+            return offline
+        return {"suggestion": suggestion, "provider": provider.config.name, "model": provider.model}
+    except (ModelError, OSError, ValueError):
+        return offline
+
+
 def _request(
     sessions: DesktopSessions,
     message: object,
     generation: UUID | None = None,
     *,
     selection: sqlite3.Connection | None = None,
+    emit_stream: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, object]:
     if not isinstance(message, dict) or set(message) not in (
         {"op", "window"},
@@ -1096,6 +1140,20 @@ def _request(
             call = WorkspaceCall(message["request"])
             principal = sessions.authorize_workspace(window, token, call)
             lease = sessions.preview_lease(window, token)
+
+            def stream(event: dict[str, Any]) -> None:
+                if emit_stream is not None:
+                    frame = {**event, "stream": True, "op": call.op}
+                    if thread_id := call.request.get("threadId"):
+                        frame["threadId"] = str(thread_id)
+                    content = frame.get("text")
+                    if isinstance(content, str) and len(content) > 4096:
+                        for offset in range(0, len(content), 4096):
+                            emit_stream({**frame, "text": content[offset:offset + 4096]})
+                    else:
+                        emit_stream(frame)
+
+            on_stream = stream if emit_stream is not None else None
             if call.op == "chat.agents":
                 principal.require(call.grant)
                 return {"ok": True, "data": BUILTIN_AGENTS}
@@ -1132,6 +1190,8 @@ def _request(
             try:
                 if call.op == "runtime.overview":
                     return {"ok": True, "data": overview(db, principal, sessions.workflows.owner)}
+                if call.op == "writer.ghostComplete":
+                    return {"ok": True, "data": _ghost_complete(sessions, db, principal, call)}
                 if call.op.startswith("lorebook."):
                     lb = LorebookService(db, principal, call.grant)
                     req = call.request
@@ -1284,14 +1344,14 @@ def _request(
                     req = call.request
                     if call.op == "director.dispatch":
                         provider = sessions.channel_provider("chat")
-                        return {
-                            "ok": True,
-                            "data": director.dispatch(
-                                brief=str(req.get("brief") or ""),
-                                thread_id=str(req["threadId"]) if req.get("threadId") else None,
-                                provider=provider,
-                            ),
-                        }
+                        dispatched = director.dispatch(
+                            brief=str(req.get("brief") or ""),
+                            thread_id=str(req["threadId"]) if req.get("threadId") else None,
+                            provider=provider,
+                            on_stream=on_stream,
+                        )
+                        stream({"event": "done"})
+                        return {"ok": True, "data": dispatched}
                     if call.op == "director.apply":
                         return {"ok": True, "data": director.apply(list(req["tasks"]))}
                 if call.op.startswith("chat."):
@@ -1316,15 +1376,15 @@ def _request(
                         return {"ok": True, "data": None}
                     if call.op == "chat.send":
                         provider = sessions.channel_provider("chat")
-                        return {
-                            "ok": True,
-                            "data": svc.send_message(
-                                str(req["threadId"]),
-                                str(req["content"]),
-                                provider=provider,
-                                citations=req.get("citations"),
-                            ),
-                        }
+                        updated = svc.send_message(
+                            str(req["threadId"]),
+                            str(req["content"]),
+                            provider=provider,
+                            citations=req.get("citations"),
+                            on_stream=on_stream,
+                        )
+                        stream({"event": "done"})
+                        return {"ok": True, "data": updated}
                     if call.op == "chat.compact":
                         return {
                             "ok": True,
@@ -1461,6 +1521,12 @@ def _request(
 def main() -> int:
     if len(sys.argv) != 2 or sys.stdin.isatty() or sys.stdout.isatty():
         return 2
+
+    def write_stream(frame: dict[str, Any]) -> None:
+        print(json.dumps(frame, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+    if isinstance(sys.stdout, TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     try:
         from novelos_api.workspace_selection import selected, workspace_guard
 
@@ -1477,6 +1543,7 @@ def main() -> int:
                             json.loads(frame),
                             selected(guard, profile.author),
                             selection=guard,
+                            emit_stream=write_stream,
                         )
                     except (ValueError, IdentityRejected):
                         reply = {"ok": False}

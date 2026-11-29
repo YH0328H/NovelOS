@@ -133,6 +133,7 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "lorebook.save": (Command.WRITE_CAPABILITY, {*_BRANCH, "title", "keys", "content"}),
     "lorebook.delete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
     "lorebook.activate": (Command.READ_CAPABILITY, {*_BRANCH, "sampleText"}),
+    "writer.ghostComplete": (Command.READ_CAPABILITY, {*_BRANCH, "beforeCursor"}),
     "memgraph.atomsList": (Command.READ_CAPABILITY, _BRANCH),
     "memgraph.atomSave": (Command.WRITE_CAPABILITY, {*_BRANCH, "title", "content"}),
     "memgraph.edgesList": (Command.READ_CAPABILITY, _BRANCH),
@@ -472,6 +473,8 @@ class WorkspaceCall:
             }
         if self.op == "lorebook.activate":
             optional = {"totalBudget"}
+        if self.op == "writer.ghostComplete":
+            optional = {"afterCursor", "chapterTitle"}
         if self.op == "memgraph.atomsList":
             optional = {"tier"}
         if self.op == "memgraph.atomSave":

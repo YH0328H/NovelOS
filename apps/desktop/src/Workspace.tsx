@@ -25,7 +25,7 @@ import {
   RouteIcon,
   Search,
 } from './ui/icons';
-import { RewindOverlay } from './ui/RewindOverlay';
+import { InlineConfirmation, RewindOverlay, type PendingConfirmation } from './ui/RewindOverlay';
 import { ShortcutCheatsheet } from './ui/ShortcutCheatsheet';
 import { SideChat } from './ui/SideChat';
 
@@ -155,6 +155,10 @@ export function Workspace({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sideChatOpen, setSideChatOpen] = useState(false);
+  const [sideChatRevision, setSideChatRevision] = useState(0);
+  const [confirmation, setConfirmation] = useState<PendingConfirmation>();
+  const confirmAction = (message: string, action: () => void) =>
+    setConfirmation({ message, action });
   const [rewindOpen, setRewindOpen] = useState(false);
   const [skin, setSkin] = useState<SkinId>(() => readStoredSkin());
   const [mode, setMode] = useState<CockpitMode>(() => routeToMode(page));
@@ -528,8 +532,15 @@ export function Workspace({
       setConflict(false);
       setNotice(`已保存为版本 ${receipt.version}`);
       if (op === 'draft.save') playSaveSound(true);
-      if (tab === 'history')
-        setHistory(await workspace('draft.history', { ...scope, before: Number.MAX_SAFE_INTEGER }));
+      if (tab === 'history') {
+        try {
+          setHistory(
+            await workspace('draft.history', { ...scope, before: Number.MAX_SAFE_INTEGER }),
+          );
+        } catch (err) {
+          setError(explain(err));
+        }
+      }
     } catch (err) {
       if (op === 'draft.save') playSaveSound(false);
       if (err === 'CONFLICT') setConflict(true);
@@ -550,9 +561,16 @@ export function Workspace({
     (requestedTarget.projectId !== project?.id || requestedTarget.branchId !== branch?.id);
   const target = scopeMismatch ? undefined : requestedTarget;
 
-  const allowLeave = () =>
-    (!dirty && !root.current?.querySelector('[data-unsaved-work]')) ||
-    window.confirm('放弃当前分支尚未保存的编辑？');
+  function leaveWorkspace(action: () => void) {
+    if (running.current) return;
+    if (dirty || root.current?.querySelector('[data-unsaved-work]')) {
+      confirmAction('放弃当前分支尚未保存的编辑？', () => {
+        if (!running.current) action();
+      });
+    } else {
+      action();
+    }
+  }
 
   return (
     <div
@@ -614,9 +632,8 @@ export function Workspace({
                     value={project?.id ?? ''}
                     onChange={(event) => {
                       const next = projects.find((item) => item.id === event.target.value);
-                      if (next && next.id !== project?.id && allowLeave()) {
-                        void run(() => enter(next));
-                      }
+                      if (next && next.id !== project?.id)
+                        leaveWorkspace(() => void run(() => enter(next)));
                     }}
                   >
                     {projects.length === 0 ? (
@@ -643,7 +660,8 @@ export function Workspace({
                       value={branch?.id ?? ''}
                       onChange={(event) => {
                         const next = branches.find((item) => item.id === event.target.value);
-                        if (next && allowLeave()) void run(() => select(project, next));
+                        if (next && next.id !== branch?.id)
+                          leaveWorkspace(() => void run(() => select(project, next)));
                       }}
                     >
                       {branches.map((item) => (
@@ -808,11 +826,13 @@ export function Workspace({
               disabled={busy}
               onClick={() => {
                 if (active) {
-                  if (!allowLeave()) return;
-                  void run(async () => {
-                    await session('logout');
-                    setActive(false);
-                  });
+                  leaveWorkspace(
+                    () =>
+                      void run(async () => {
+                        await session('logout');
+                        setActive(false);
+                      }),
+                  );
                 } else {
                   void run(connect);
                 }
@@ -850,6 +870,7 @@ export function Workspace({
               </div>
             )}
 
+            <InlineConfirmation pending={confirmation} onClose={() => setConfirmation(undefined)} />
             {!visible && overviewMode === 'director' && (
               <Suspense
                 fallback={
@@ -905,11 +926,11 @@ export function Workspace({
               telemetry={branchTelemetry}
               busy={canWrite}
               onProject={(item) => {
-                if (item.id !== project?.id && allowLeave()) void run(() => enter(item));
+                if (item.id !== project?.id) leaveWorkspace(() => void run(() => enter(item)));
               }}
               onBranch={(item) => {
-                if (project && item.id !== branch?.id && allowLeave())
-                  void run(() => select(project, item));
+                if (project && item.id !== branch?.id)
+                  leaveWorkspace(() => void run(() => select(project, item)));
               }}
               onOpenRewind={() => setRewindOpen(true)}
               onOpenSideChat={() => setSideChatOpen(true)}
@@ -960,18 +981,21 @@ export function Workspace({
                     busy={busy}
                     onOpen={(projectId, branchId, approvals) => {
                       const item = projects.find((candidate) => candidate.id === projectId);
-                      if (!item || !allowLeave()) return;
-                      void run(async () => {
-                        if (project?.id !== projectId || branch?.id !== branchId)
-                          await enter(item, branchId);
-                        if (approvals) window.location.hash = '#/approvals';
-                        else
-                          requestAnimationFrame(() =>
-                            document
-                              .getElementById('branch-command')
-                              ?.scrollIntoView({ block: 'start' }),
-                          );
-                      });
+                      if (!item) return;
+                      leaveWorkspace(
+                        () =>
+                          void run(async () => {
+                            if (project?.id !== projectId || branch?.id !== branchId)
+                              await enter(item, branchId);
+                            if (approvals) window.location.hash = '#/approvals';
+                            else
+                              requestAnimationFrame(() =>
+                                document
+                                  .getElementById('branch-command')
+                                  ?.scrollIntoView({ block: 'start' }),
+                              );
+                          }),
+                      );
                     }}
                   />
                 </div>
@@ -1107,12 +1131,12 @@ export function Workspace({
                               type="button"
                               disabled={busy}
                               onClick={() => {
-                                if (allowLeave()) {
+                                leaveWorkspace(() => {
                                   setProject(undefined);
                                   setBranch(undefined);
                                   setContent('');
                                   setDraft({ version: 0, content: '' });
-                                }
+                                });
                               }}
                             >
                               全部作品列表
@@ -1134,28 +1158,26 @@ export function Workspace({
                               disabled={canWrite || dirty}
                               onClick={() => {
                                 const op = archived ? 'project.unarchive' : 'project.archive';
-                                if (
-                                  !window.confirm(
-                                    archived
-                                      ? '恢复此作品的编辑权限？'
-                                      : '归档此作品？所有分支将变为只读。',
-                                  )
-                                )
-                                  return;
-                                void run(async () => {
-                                  const args = {
-                                    projectId: project.id,
-                                    expected: project.version,
-                                    confirmed: true as const,
-                                  };
-                                  await mutate([op, args], (commandId) =>
-                                    workspace(op, { ...args, commandId }),
-                                  );
-                                  const list = await workspace('project.list', {});
-                                  const current = list.find((item) => item.id === project.id);
-                                  setProjects(list);
-                                  if (current) setProject(current);
-                                });
+                                confirmAction(
+                                  archived
+                                    ? '恢复此作品的编辑权限？'
+                                    : '归档此作品？所有分支将变为只读。',
+                                  () =>
+                                    void run(async () => {
+                                      const args = {
+                                        projectId: project.id,
+                                        expected: project.version,
+                                        confirmed: true as const,
+                                      };
+                                      await mutate([op, args], (commandId) =>
+                                        workspace(op, { ...args, commandId }),
+                                      );
+                                      const list = await workspace('project.list', {});
+                                      const current = list.find((item) => item.id === project.id);
+                                      setProjects(list);
+                                      if (current) setProject(current);
+                                    }),
+                                );
                               }}
                             >
                               {archived ? '恢复作品编辑' : '归档作品'}
@@ -1360,15 +1382,14 @@ export function Workspace({
                             <button
                               disabled={canWrite}
                               onClick={() => {
-                                if (
-                                  window.confirm(
-                                    '保留当前编辑，改用已查看的磁盘版本作为下一次保存的基准？',
-                                  )
-                                ) {
-                                  setDraft(comparison);
-                                  setComparison(undefined);
-                                  setConflict(false);
-                                }
+                                confirmAction(
+                                  '保留当前编辑，并采用磁盘版本作为下一次保存的基准？',
+                                  () => {
+                                    setDraft(comparison);
+                                    setComparison(undefined);
+                                    setConflict(false);
+                                  },
+                                );
                               }}
                             >
                               采用磁盘版本为基准
@@ -1439,10 +1460,10 @@ export function Workspace({
                                 canWrite || archived || dirty || comparison.version >= draft.version
                               }
                               onClick={() => {
-                                if (
-                                  window.confirm(`以版本 ${comparison.version} 的正文创建新版本？`)
-                                )
-                                  void run(() => writeDraft('draft.restore', comparison));
+                                confirmAction(
+                                  `以版本 ${comparison.version} 的正文创建新版本？`,
+                                  () => void run(() => writeDraft('draft.restore', comparison)),
+                                );
                               }}
                             >
                               恢复为新版本
@@ -1661,6 +1682,7 @@ export function Workspace({
 
           {/* Auxiliary SideChat Drawer (Non-blocking Private Advisor & Branch Pulse) */}
           <SideChat
+            key={`${scope?.projectId}/${scope?.branchId}/${sideChatRevision}`}
             open={sideChatOpen}
             onClose={() => setSideChatOpen(false)}
             scope={scope}
@@ -1706,10 +1728,21 @@ export function Workspace({
         scopeLabel={scopeLabel}
         currentDraft={draft}
         dirty={dirty}
-        readOnly={archived || !active}
+        readOnly={archived || !active || busy}
         onRestore={async (older) => {
-          await writeDraft('draft.restore', older);
+          if (!scope || archived || !active || dirty || running.current) throw 'CONFLICT';
+          running.current = true;
+          setBusy(true);
+          try {
+            await writeDraft('draft.restore', older);
+          } finally {
+            running.current = false;
+            setBusy(false);
+          }
         }}
+        onResetConversation={
+          scope ? () => setSideChatRevision((revision) => revision + 1) : undefined
+        }
       />
 
       <ShortcutCheatsheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

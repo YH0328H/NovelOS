@@ -251,6 +251,24 @@ export type CommandBranchOverview = BranchScope & {
   running: number; queued: number; reviewing: number; attention: number; approvals: number;
 };
 
+export type TaskContract = {
+  goal: string;
+  scope: string[];
+  constraints: string[];
+  successCriteria: string[];
+};
+
+export type DeliveryGate = {
+  status: 'GREEN' | 'YELLOW' | 'RED';
+  checks: {
+    id: string;
+    label: string;
+    passed: boolean;
+    severity: 'info' | 'warn' | 'error';
+    detail: string;
+  }[];
+};
+
 export interface DesktopOperations {
   'research.reviewQueue': [BranchScope & { category: ResearchReviewCategory; after: string | null; knowledgePack?: AgentReference }, ResearchReviewQueue];
   'research.split': [BranchScope & Versioned & { id: string; boundary: number; titles: [string, string] },
@@ -515,6 +533,10 @@ export interface DesktopOperations {
     },
   ];
   'chat.threadDelete': [BranchScope & { threadId: string }, null];
+  'writer.ghostComplete': [
+    BranchScope & { beforeCursor: string; afterCursor?: string; chapterTitle?: string },
+    { suggestion: string; provider: string; model: string },
+  ];
   'chat.send': [
     BranchScope & { threadId: string; content: string; citations?: string[] },
     DesktopOperations['chat.threadRead'][1],
@@ -884,6 +906,8 @@ export interface DesktopOperations {
       directorNote: string;
       provider: string;
       model: string;
+      contract: TaskContract;
+      deliveryGate: DeliveryGate;
       tasks: {
         id: string;
         agentRole: 'world' | 'character' | 'plot' | 'memory' | 'writer';
@@ -893,6 +917,7 @@ export interface DesktopOperations {
         title: string;
         summary: string;
         payload: Record<string, unknown>;
+        writeFields: Record<string, unknown>;
       }[];
     },
   ];

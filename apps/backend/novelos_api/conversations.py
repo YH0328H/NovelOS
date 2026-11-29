@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -177,6 +178,20 @@ def _detect_protected_approval(content: str, permissions: dict[str, Any]) -> dic
     return None
 
 
+def require_conversation_branch(db: Session, scope: dict[str, str], *, writable: bool) -> None:
+    archived = db.scalar(
+        text(
+            """SELECT p.archived FROM projects p JOIN branches b
+            ON b.project_id=p.id WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""
+        ),
+        scope,
+    )
+    if archived is None:
+        raise NotFound()
+    if archived and writable:
+        raise Forbidden()
+
+
 class ConversationService:
     def __init__(self, db: Database, actor: Principal, grant: Grant) -> None:
         actor.require(grant)
@@ -191,17 +206,7 @@ class ConversationService:
     def _guard(self, db: Session, command: Command) -> None:
         if self.grant.command is not command:
             raise Forbidden()
-        archived = db.scalar(
-            text(
-                """SELECT p.archived FROM projects p JOIN branches b
-                ON b.project_id=p.id WHERE p.author_id=:author AND p.id=:project AND b.id=:branch"""
-            ),
-            self.scope,
-        )
-        if archived is None:
-            raise NotFound()
-        if archived and command not in (Command.READ_CAPABILITY,):
-            raise Forbidden()
+        require_conversation_branch(db, self.scope, writable=command is not Command.READ_CAPABILITY)
 
     def _load_canon_baseline(self, db: Session) -> str:
         rows = db.execute(
@@ -379,6 +384,7 @@ class ConversationService:
         *,
         provider: ChannelProvider | None,
         citations: list[str] | None = None,
+        on_stream: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         clean = content.strip()
         if not clean or len(clean) > 32_000:
@@ -474,10 +480,14 @@ class ConversationService:
             steps.append({"title": "未检测到已绑定模型渠道（返回配置指引）", "status": "done"})
         else:
             steps.append({"title": f"调用 {provider.model}（缓存模板生效）", "status": "done"})
-            output = provider.chat(
-                system_text=planned.static_prefix,
-                messages=list(planned.messages),
-            )
+            if on_stream is None:
+                output = provider.chat(
+                    system_text=planned.static_prefix, messages=list(planned.messages),
+                )
+            else:
+                output = provider.chat_stream(
+                    system_text=planned.static_prefix, messages=list(planned.messages), on_event=on_stream,
+                )
             reply_text = output.text
             out_tokens = output.output_tokens or estimate_tokens(reply_text)
             cache_read = output.cache_read_tokens or 0
