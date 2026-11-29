@@ -251,6 +251,24 @@ export type CommandBranchOverview = BranchScope & {
   running: number; queued: number; reviewing: number; attention: number; approvals: number;
 };
 
+export type TaskContract = {
+  goal: string;
+  scope: string[];
+  constraints: string[];
+  successCriteria: string[];
+};
+
+export type DeliveryGate = {
+  status: 'GREEN' | 'YELLOW' | 'RED';
+  checks: {
+    id: string;
+    label: string;
+    passed: boolean;
+    severity: 'info' | 'warn' | 'error';
+    detail: string;
+  }[];
+};
+
 export interface DesktopOperations {
   'research.reviewQueue': [BranchScope & { category: ResearchReviewCategory; after: string | null; knowledgePack?: AgentReference }, ResearchReviewQueue];
   'research.split': [BranchScope & Versioned & { id: string; boundary: number; titles: [string, string] },
@@ -477,6 +495,10 @@ export interface DesktopOperations {
     },
     DesktopOperations['chat.threadList'][1][number],
   ];
+  'chat.threadFork': [
+    BranchScope & { threadId: string; upToSeq: number; title?: string },
+    DesktopOperations['chat.threadList'][1][number],
+  ];
   'chat.threadRead': [
     BranchScope & { threadId: string },
     {
@@ -515,6 +537,10 @@ export interface DesktopOperations {
     },
   ];
   'chat.threadDelete': [BranchScope & { threadId: string }, null];
+  'writer.ghostComplete': [
+    BranchScope & { beforeCursor: string; afterCursor?: string; chapterTitle?: string },
+    { suggestion: string; provider: string; model: string },
+  ];
   'chat.send': [
     BranchScope & { threadId: string; content: string; citations?: string[] },
     DesktopOperations['chat.threadRead'][1],
@@ -571,6 +597,10 @@ export interface DesktopOperations {
     DesktopOperations['lorebook.list'][1][number],
   ];
   'lorebook.delete': [BranchScope & { id: string }, null];
+  'lorebook.progressions': [
+    BranchScope & { id: string },
+    Pick<DesktopOperations['memgraph.edgesList'][1][number], 'id' | 'sourceEntity' | 'relation' | 'targetEntity' | 'validFromChapter' | 'validToChapter'>[],
+  ];
   'lorebook.activate': [
     BranchScope & { sampleText: string; totalBudget?: number },
     {
@@ -600,6 +630,8 @@ export interface DesktopOperations {
       updatedAt: string;
     }[],
   ];
+  'memgraph.foreshadowingBoard': [BranchScope, { latestChapter: number; items: { id: string; title: string; content: string; chapterNum: number }[] }];
+  'memgraph.digestChapter': [BranchScope & { chapterNum: number; chapterTitle: string; content: string }, { provider: string; model: string; createdEdges: number; invalidatedEdges: number; newForeshadowingCount: number; resolvedForeshadowingCount: number; summary: string }];
   'memgraph.atomSave': [
     BranchScope & {
       id?: string;
@@ -878,6 +910,41 @@ export interface DesktopOperations {
     { filename: string; markdown: string },
   ];
   'skills.delete': [BranchScope & { id: string }, null];
+  'director.dispatch': [
+    BranchScope & { brief?: string; threadId?: string },
+    {
+      directorNote: string;
+      provider: string;
+      model: string;
+      contract: TaskContract;
+      deliveryGate: DeliveryGate;
+      tasks: {
+        id: string;
+        agentRole: 'world' | 'character' | 'plot' | 'memory' | 'writer';
+        agentName: string;
+        targetModule: 'lorebook' | 'swimlane' | 'memgraph_atom' | 'memgraph_edge' | 'draft';
+        moduleLabel: string;
+        title: string;
+        summary: string;
+        payload: Record<string, unknown>;
+        writeFields: Record<string, unknown>;
+      }[];
+    },
+  ];
+  'director.apply': [
+    BranchScope & {
+      tasks: {
+        targetModule: string;
+        title: string;
+        payload: Record<string, unknown>;
+      }[];
+    },
+    {
+      totalApplied: number;
+      counts: Record<string, number>;
+      appliedItems: { module: string; title: string }[];
+    },
+  ];
   'story.head': [BranchScope & { id: string }, StoryDraftRevision];
   'backup.list': [Record<string, never>, { id: string; createdAt: string }[]];
   'backup.create': [Record<string, never>, { id: string }];

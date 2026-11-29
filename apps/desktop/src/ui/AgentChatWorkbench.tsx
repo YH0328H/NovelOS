@@ -1,8 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DesktopOperations } from '../../../../packages/shared-types/desktop-workspace';
-import { explain, workspace } from '../workspace-api';
+import { explain, useWorkspaceStream, workspace } from '../workspace-api';
 import { ArtifactCanvas, type ChatArtifact } from './ArtifactCanvas';
 import { ConfirmButton } from './ConfirmPopover';
+import {
+  ChatModeControl,
+  ComposerContextChips,
+  ComposerContextPicker,
+  explainComposerError,
+  DirectorReview,
+  handleChatModeKey,
+  PlanHistory,
+  StreamingAssistant,
+  type ChatMode,
+  useComposerContext,
+  useDirectorReview,
+} from './DirectorHomeChat';
 import { Bot, Check, FileText, Layers, Plus, Sparkles } from './icons';
 import { InlineApprovalCard } from './InlineApprovalCard';
 import { useToast } from './ToastProvider';
@@ -33,8 +46,11 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
   const [detail, setDetail] = useState<ThreadDetail | null>(null);
 
   const [input, setInput] = useState('');
+  const [mode, setMode] = useState<ChatMode>('plan');
+  const writable = mode === 'act' && !readOnly;
   const [sending, setSending] = useState(false);
   const [compacting, setCompacting] = useState(false);
+  const [forkingSeq, setForkingSeq] = useState<number>();
   const [error, setError] = useState('');
 
   const [showCheckpoints, setShowCheckpoints] = useState(false);
@@ -45,6 +61,30 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const { preview, run } = useWorkspaceStream();
+  const scopeKey = scope ? `${scope.projectId}/${scope.branchId}` : undefined;
+  const target = `${scopeKey}/${activeThreadId}`;
+  const context = useComposerContext(scope, target);
+  const currentTarget = useRef(target);
+  const { history, review, record, planningBrief } = useDirectorReview(
+    scopeKey ? target : undefined,
+  );
+  const toggleMode = () => setMode((current) => (current === 'plan' ? 'act' : 'plan'));
+  const visiblePreview =
+    preview?.scopeKey === scopeKey && preview?.threadId === (activeThreadId ?? undefined)
+      ? preview
+      : null;
+
+  useEffect(() => {
+    currentTarget.current = target;
+  }, [target]);
+
+  useEffect(() => {
+    if (visiblePreview && transcriptRef.current) {
+      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
+    }
+  }, [visiblePreview?.text, visiblePreview?.experts.length]);
 
   // Load built-in agent roster immediately (visible even before creating a project)
   useEffect(() => {
@@ -102,8 +142,46 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
     }
   }
 
+  async function forkThread(upToSeq: number) {
+    if (
+      !scope ||
+      !writable ||
+      !activeThreadId ||
+      detail?.thread.id !== activeThreadId ||
+      forkingSeq !== undefined
+    )
+      return;
+    setForkingSeq(upToSeq);
+    setError('');
+    try {
+      const fork = await workspace('chat.threadFork', {
+        ...scope,
+        threadId: activeThreadId,
+        upToSeq,
+      });
+      if (currentTarget.current !== target) return;
+      const [list, loaded] = await Promise.all([
+        workspace('chat.threadList', scope),
+        workspace('chat.threadRead', { ...scope, threadId: fork.id }),
+      ]);
+      if (currentTarget.current !== target) return;
+      setThreads(list);
+      setDetail(loaded);
+      setActiveThreadId(fork.id);
+      setActiveArtifactId(null);
+      setEditingCpId(null);
+      setInput('');
+      toast.push(`已从第 #${upToSeq} 轮创建独立分支，原线程不受影响`, { tone: 'success' });
+      inputRef.current?.focus();
+    } catch (cause) {
+      if (currentTarget.current === target) setError(explain(cause));
+    } finally {
+      setForkingSeq(undefined);
+    }
+  }
+
   async function startThreadWithAgent(agent: BuiltinAgent) {
-    if (!scope || readOnly) {
+    if (!scope || !writable) {
       toast.push('请先在左侧选择或创建一个作品，再开启对话线程', { tone: 'info' });
       return;
     }
@@ -125,7 +203,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
   }
 
   async function deleteThread(threadId: string) {
-    if (!scope) return;
+    if (!scope || !writable) return;
     try {
       await workspace('chat.threadDelete', { ...scope, threadId });
       const remaining = threads.filter((t) => t.id !== threadId);
@@ -145,7 +223,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
   }
 
   async function triggerCompact() {
-    if (!scope || !activeThreadId || compacting) return;
+    if (!scope || !activeThreadId || compacting || !writable) return;
     setCompacting(true);
     setError('');
     try {
@@ -164,8 +242,40 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
     }
   }
 
+  async function previewPlan(planning: boolean) {
+    if (!scope || sending || (planning ? mode !== 'plan' : !writable)) return;
+    const text = input.trim();
+    const brief = text || (!planning ? history.at(-1)?.input || '' : '');
+    if (!brief && (!activeThreadId || !detail?.turns.length)) return;
+    setSending(true);
+    setError('');
+    try {
+      const turns = detail?.thread.id === activeThreadId ? detail?.turns : undefined;
+      const attachedBrief = await context.attach(planningBrief(brief), 7800, turns);
+      if (currentTarget.current !== target) return;
+      const result = await run('director.dispatch', {
+        ...scope,
+        brief: attachedBrief.content,
+        threadId: attachedBrief.hasReferences ? undefined : (activeThreadId ?? undefined),
+      });
+      if (currentTarget.current !== target) return;
+      record(target, result, planning ? text : undefined);
+      context.clear();
+      if (planning) setInput('');
+    } catch (cause) {
+      if (currentTarget.current === target) setError(explainComposerError(cause));
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function send() {
-    if (!scope || !activeThreadId || !input.trim() || sending || readOnly) return;
+    if (!scope || !input.trim() || sending) return;
+    if (mode === 'plan') {
+      await previewPlan(true);
+      return;
+    }
+    if (!activeThreadId || !writable) return;
     const text = input.trim();
     if (text === '/compact') {
       setInput('');
@@ -176,12 +286,16 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
     setError('');
     setInput('');
     try {
-      const updated = await workspace('chat.send', {
+      const { content } = await context.attach(text);
+      if (currentTarget.current !== target) return;
+      const updated = await run('chat.send', {
         ...scope,
         threadId: activeThreadId,
-        content: text,
+        content,
       });
+      if (currentTarget.current !== target) return;
       setDetail(updated);
+      context.clear();
       setThreads((prev) => prev.map((t) => (t.id === updated.thread.id ? updated.thread : t)));
       const lastTurn = updated.turns[updated.turns.length - 1];
       if (lastTurn && lastTurn.artifacts.length > 0) {
@@ -189,15 +303,16 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
         setCanvasOpen(true);
       }
     } catch (cause) {
+      if (currentTarget.current !== target) return;
       setInput(text);
-      setError(explain(cause));
+      setError(explainComposerError(cause));
     } finally {
       setSending(false);
     }
   }
 
   async function saveCheckpointEdit(cpId: string) {
-    if (!scope || !activeThreadId || !editingCpText.trim()) return;
+    if (!scope || !activeThreadId || !editingCpText.trim() || !writable) return;
     try {
       const updated = await workspace('chat.checkpointEdit', {
         ...scope,
@@ -219,7 +334,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
     note: string,
     editedText?: string,
   ) {
-    if (!scope || !activeThreadId) return;
+    if (!scope || !activeThreadId || !writable) return;
     try {
       const updated = await workspace('chat.approveAction', {
         ...scope,
@@ -282,7 +397,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
               <button
                 type="button"
                 className="swiss-btn is-primary"
-                disabled={!scope || readOnly}
+                disabled={!scope || !writable}
                 onClick={() => void startThreadWithAgent(agent)}
               >
                 <Plus size={12} strokeWidth={2} aria-hidden="true" />
@@ -330,13 +445,15 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                         {t.agentRole} · {t.lastTokens.toLocaleString()} tok
                       </span>
                     </button>
-                    <ConfirmButton
-                      label="删"
-                      confirmLabel="确认"
-                      danger
-                      className="icon-btn"
-                      onConfirm={() => void deleteThread(t.id)}
-                    />
+                    {writable && (
+                      <ConfirmButton
+                        label="删"
+                        confirmLabel="确认"
+                        danger
+                        className="icon-btn"
+                        onConfirm={() => void deleteThread(t.id)}
+                      />
+                    )}
                   </div>
                 ))
               )}
@@ -371,7 +488,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                     <button
                       type="button"
                       className="swiss-btn"
-                      disabled={compacting || readOnly}
+                      disabled={compacting || !writable}
                       onClick={() => void triggerCompact()}
                       title="手动触发 Tier 3 动态压缩（或在输入框输入 /compact）"
                     >
@@ -412,6 +529,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                             <button
                               type="button"
                               className="swiss-btn"
+                              disabled={!writable}
                               onClick={() => {
                                 setEditingCpId(cp.id);
                                 setEditingCpText(cp.summary);
@@ -421,7 +539,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                             </button>
                           )}
                         </div>
-                        {editingCpId === cp.id ? (
+                        {writable && editingCpId === cp.id ? (
                           <div className="hitl-form">
                             <textarea
                               rows={5}
@@ -455,7 +573,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
 
                 {error && <p role="alert">{error}</p>}
 
-                <div className="chat-turns-list">
+                <div className="chat-turns-list" ref={transcriptRef}>
                   {detail.turns.length === 0 ? (
                     <p className="work-note">
                       直接输入你的创作指令、剧情讨论或审稿要求；输入 <code>/compact</code>{' '}
@@ -475,6 +593,27 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                             #{turn.seq} · {turn.tokenCount} tok
                             {turn.compactedIntoId ? ' · 已压入检查点' : ''}
                           </span>
+                          <button
+                            type="button"
+                            className="swiss-btn"
+                            style={{ marginInlineStart: 'auto' }}
+                            disabled={
+                              !writable ||
+                              sending ||
+                              compacting ||
+                              forkingSeq !== undefined ||
+                              detail.thread.id !== activeThreadId
+                            }
+                            title={
+                              mode === 'plan' && !readOnly
+                                ? '切换到 Act 模式后可创建分叉'
+                                : undefined
+                            }
+                            aria-label={`从第 #${turn.seq} 轮分叉`}
+                            onClick={() => void forkThread(turn.seq)}
+                          >
+                            {forkingSeq === turn.seq ? '正在分叉…' : '从此处分叉'}
+                          </button>
                         </div>
 
                         {turn.steps.length > 0 && (
@@ -509,7 +648,7 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                           </div>
                         )}
 
-                        {turn.approval && (
+                        {writable && turn.approval && (
                           <InlineApprovalCard
                             approval={turn.approval}
                             busy={sending}
@@ -521,42 +660,95 @@ export function AgentChatWorkbench({ scope, scopeLabel, readOnly = false }: Prop
                       </article>
                     ))
                   )}
+                  <PlanHistory history={history} />
+                  {visiblePreview && (
+                    <StreamingAssistant
+                      preview={visiblePreview}
+                      name={activeAgent?.name ?? 'AI 专家'}
+                    />
+                  )}
                 </div>
-
-                <footer className="chat-composer">
-                  <textarea
-                    ref={inputRef}
-                    rows={3}
-                    disabled={sending || readOnly}
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                        e.preventDefault();
-                        void send();
-                      }
-                    }}
-                    placeholder="向专家发送消息（Ctrl+Enter 发送；输入 /compact 手动触发动态压缩）…"
-                  />
-                  <div className="chat-composer-bar">
-                    <span className="work-note">
-                      静态前缀固化保护 KV Cache · 正史变更自动走四态审批
-                    </span>
-                    <button
-                      type="button"
-                      className="swiss-btn is-primary"
-                      disabled={sending || !input.trim() || readOnly}
-                      onClick={() => void send()}
-                    >
-                      <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" />
-                      <span>{sending ? '思考与生成中…' : '发送'}</span>
-                    </button>
-                  </div>
-                </footer>
               </>
             ) : (
-              <p className="work-note">从左侧选择一个线程，或点击上方内置专家卡片开启新对话。</p>
+              <div className="chat-turns-list" ref={transcriptRef}>
+                {error && <p role="alert">{error}</p>}
+                <PlanHistory history={history} />
+                {visiblePreview && (
+                  <StreamingAssistant preview={visiblePreview} name="总导演规划" />
+                )}
+                {!history.length && !visiblePreview && (
+                  <p className="work-note">可直接预览规划，或切换至 Act 后开启专家线程。</p>
+                )}
+              </div>
             )}
+            {review && (
+              <DirectorReview
+                key={review.id}
+                result={review.result}
+                scope={scope}
+                mode={mode}
+                disabled={sending || readOnly}
+              />
+            )}
+            <footer className="chat-composer">
+              <ComposerContextChips context={context} disabled={sending} />
+              <textarea
+                ref={inputRef}
+                rows={3}
+                disabled={sending || (mode === 'act' && readOnly)}
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (handleChatModeKey(event, toggleMode)) return;
+                  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
+                placeholder={
+                  mode === 'plan'
+                    ? '输入规划问题（Ctrl+Enter 发送）…'
+                    : '向专家发送消息（Ctrl+Enter 发送；/compact 压缩）…'
+                }
+              />
+              <ComposerContextPicker
+                key={target}
+                scope={scope}
+                input={input}
+                context={context}
+                disabled={sending || (mode === 'act' && readOnly)}
+              />
+              <div className="chat-composer-bar">
+                <ChatModeControl mode={mode} setMode={setMode} disabled={sending} />
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="swiss-btn is-primary"
+                    disabled={
+                      sending || !input.trim() || (mode === 'act' && (!writable || !activeThreadId))
+                    }
+                    onClick={() => void send()}
+                  >
+                    <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{sending ? '正在生成…' : mode === 'plan' ? '讨论与预览' : '发送'}</span>
+                  </button>
+                  {mode === 'act' && (
+                    <button
+                      type="button"
+                      className="swiss-btn"
+                      disabled={
+                        sending ||
+                        !writable ||
+                        (!input.trim() && !history.length && !detail?.turns.length)
+                      }
+                      onClick={() => void previewPlan(false)}
+                    >
+                      交给各专家自动填表
+                    </button>
+                  )}
+                </div>
+              </div>
+            </footer>
           </section>
 
           {/* Right: Artifacts Canvas */}

@@ -1,12 +1,41 @@
 import type { DesktopOperations } from '../../../packages/shared-types/desktop-workspace';
+import { useEffect, useRef, useState } from 'react';
 
 type SessionAction = 'begin' | 'status' | 'renew' | 'logout';
 type Session = { active: boolean; expiresIn: number };
 type Invoke = <T>(command: string, args: Record<string, unknown>) => Promise<T>;
+type StreamOperation = 'chat.send' | 'director.dispatch';
+type StreamFields = { stream: true; op: StreamOperation; threadId?: string };
+type ExpertProgress = {
+  event: 'agent_progress';
+  agentRole: 'world' | 'character' | 'plot' | 'memory' | 'writer';
+  agentName?: string;
+  step: number;
+  total: number;
+};
+export type StreamFrame = StreamFields &
+  ({ event: 'delta' | 'thinking'; text: string } | ExpertProgress | { event: 'done' });
+
+type StreamChannel = { onmessage: (frame: StreamFrame) => void; toJSON: () => string };
+type TauriHost = Window & {
+  __TAURI__?: { core?: { invoke?: Invoke; Channel?: new () => StreamChannel } };
+};
+const streamEvent = 'novelos://stream';
+const streamEvents = new EventTarget();
+
+function desktopCore() {
+  return typeof window === 'undefined' ? undefined : (window as TauriHost).__TAURI__?.core;
+}
+
+export function subscribeStream(handler: (frame: StreamFrame) => void, source = streamEvents) {
+  if (!desktopCore()?.Channel) return () => {};
+  const listener = (event: Event) => handler((event as CustomEvent<StreamFrame>).detail);
+  source.addEventListener(streamEvent, listener);
+  return () => source.removeEventListener(streamEvent, listener);
+}
 
 function call<T>(args: Record<string, unknown>) {
-  const host = window as Window & { __TAURI__?: { core?: { invoke?: Invoke } } };
-  const invoke = host.__TAURI__?.core?.invoke;
+  const invoke = desktopCore()?.invoke;
   if (!invoke) return Promise.reject('DESKTOP_REQUIRED');
   return invoke<T>('desktop_identity', args);
 }
@@ -17,6 +46,103 @@ export function session(action: SessionAction) {
 
 export function workspace<K extends keyof DesktopOperations>(op: K, args: DesktopOperations[K][0]) {
   return call<DesktopOperations[K][1]>({ action: 'workspace', request: { ...args, op } });
+}
+
+export type StreamPreview = {
+  scopeKey: string;
+  threadId?: string;
+  text: string;
+  thinking: string;
+  experts: ExpertProgress[];
+};
+
+export function useWorkspaceStream() {
+  const [preview, setPreview] = useState<StreamPreview | null>(null);
+  const stopRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      stopRef.current?.();
+      stopRef.current = null;
+    },
+    [],
+  );
+
+  async function run<K extends StreamOperation>(op: K, args: DesktopOperations[K][0]) {
+    stopRef.current?.();
+    const source = new EventTarget();
+    const characters: string[] = [];
+    let shown = 0;
+    let animation = 0;
+    let previewState: StreamPreview = {
+      scopeKey: `${args.projectId}/${args.branchId}`,
+      threadId: args.threadId,
+      text: '',
+      thinking: '',
+      experts: [],
+    };
+    const publish = () => setPreview(previewState);
+    function reveal() {
+      animation = 0;
+      const backlog = characters.length - shown;
+      const batch = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? backlog
+        : Math.max(1, Math.ceil(backlog / 12));
+      previewState = {
+        ...previewState,
+        text: previewState.text + characters.slice(shown, shown + batch).join(''),
+      };
+      shown += batch;
+      publish();
+      if (shown < characters.length) animation = requestAnimationFrame(reveal);
+    }
+    const unsubscribe = subscribeStream((frame) => {
+      if (frame.op !== op || frame.threadId !== args.threadId) return;
+      switch (frame.event) {
+        case 'delta':
+          for (const character of frame.text) characters.push(character);
+          if (!animation) reveal();
+          break;
+        case 'thinking':
+          previewState = { ...previewState, thinking: previewState.thinking + frame.text };
+          publish();
+          break;
+        case 'agent_progress':
+          previewState = { ...previewState, experts: [...previewState.experts, frame] };
+          publish();
+          break;
+      }
+    }, source);
+    const Channel = desktopCore()?.Channel;
+    const channel = Channel ? new Channel() : undefined;
+    if (channel) {
+      channel.onmessage = (frame) => {
+        source.dispatchEvent(new CustomEvent(streamEvent, { detail: frame }));
+        streamEvents.dispatchEvent(new CustomEvent(streamEvent, { detail: frame }));
+      };
+    }
+    const stop = () => {
+      unsubscribe();
+      if (channel) channel.onmessage = () => {};
+      if (animation) cancelAnimationFrame(animation);
+    };
+    stopRef.current = stop;
+    setPreview(null);
+    try {
+      return await call<DesktopOperations[K][1]>({
+        action: 'workspace',
+        request: { ...args, op },
+        stream: channel?.toJSON(),
+      });
+    } finally {
+      stop();
+      if (stopRef.current === stop) {
+        stopRef.current = null;
+        setPreview(null);
+      }
+    }
+  }
+
+  return { preview, run };
 }
 
 const errors: Record<string, string> = {

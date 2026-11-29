@@ -8,6 +8,7 @@ import type {
 import { explain, workspace } from './workspace-api';
 import { buildInlineDiffRows, summarizeLineDiff } from './approval-diff';
 import { isEditableTarget, isImeComposing } from './ui/commands';
+import { ConfirmButton } from './ui/ConfirmPopover';
 import { CheckCircle2, FileDiff, Plus, RefreshCw, ShieldAlert, ShieldCheck } from './ui/icons';
 import { proposalStateToStamp, StatusStamp } from './ui/StatusStamp';
 import { storyKindLabels } from './workspace-navigation';
@@ -211,15 +212,20 @@ export function Approvals({
   }, [projectId, branchId, proposalId]);
 
   const state = detail?.decisions.at(-1)?.state ?? '';
+  const [shortcutConfirmation, setShortcutConfirmation] = useState<{
+    proposalId: string;
+    action: 'approve' | 'apply';
+  }>();
+
+  useEffect(() => {
+    setShortcutConfirmation(undefined);
+  }, [detail?.proposal.id, state]);
 
   const triggerAction = useCallback(
     (action: ProposalAction | 'apply') => {
       if (!detail || busy || readOnly) return;
       const allowed = actions[state] ?? [];
       if (!allowed.includes(action)) return;
-      if ((action === 'apply' || action === 'approve') && !window.confirm(`${labels[action]}？`)) {
-        return;
-      }
       void run(async () => {
         const args = {
           projectId,
@@ -267,10 +273,10 @@ export function Approvals({
       if (!detail || readOnly) return;
       if (key === 'A' && event.shiftKey && state === 'Approved') {
         event.preventDefault();
-        triggerAction('apply');
+        setShortcutConfirmation({ proposalId: detail.proposal.id, action: 'apply' });
       } else if (key === 'a' && !event.shiftKey && state === 'Reviewing') {
         event.preventDefault();
-        triggerAction('approve');
+        setShortcutConfirmation({ proposalId: detail.proposal.id, action: 'approve' });
       } else if (key === 'r' && !event.shiftKey && state === 'Reviewing') {
         event.preventDefault();
         triggerAction('reject');
@@ -603,23 +609,52 @@ export function Approvals({
                     />
                   </label>
                   <div className="work-row">
-                    {(actions[state] ?? []).map((action) => (
-                      <button
-                        key={action}
-                        type="button"
-                        className={
-                          action === 'apply' || action === 'approve'
-                            ? 'btn-apply-primary'
-                            : action === 'reject' || action === 'cancel'
-                              ? 'btn-danger'
-                              : undefined
-                        }
-                        disabled={busy || readOnly}
-                        onClick={() => triggerAction(action)}
-                      >
-                        {labels[action]}
-                      </button>
-                    ))}
+                    {shortcutConfirmation?.proposalId === detail.proposal.id &&
+                      (actions[state] ?? []).includes(shortcutConfirmation.action) && (
+                        <div
+                          className="confirm-inline-group"
+                          role="group"
+                          aria-label="确认审批操作"
+                        >
+                          <span role="status">{labels[shortcutConfirmation.action]}？</span>
+                          <button
+                            type="button"
+                            disabled={busy || readOnly}
+                            onClick={() => {
+                              setShortcutConfirmation(undefined);
+                              triggerAction(shortcutConfirmation.action);
+                            }}
+                          >
+                            确认执行
+                          </button>
+                          <button type="button" onClick={() => setShortcutConfirmation(undefined)}>
+                            取消
+                          </button>
+                        </div>
+                      )}
+                    {(actions[state] ?? []).map((action) =>
+                      action === 'apply' || action === 'approve' ? (
+                        <ConfirmButton
+                          key={`${detail.proposal.id}:${action}`}
+                          label={labels[action]}
+                          className="btn-apply-primary"
+                          disabled={busy || readOnly}
+                          onConfirm={() => triggerAction(action)}
+                        />
+                      ) : (
+                        <button
+                          key={action}
+                          type="button"
+                          className={
+                            action === 'reject' || action === 'cancel' ? 'btn-danger' : undefined
+                          }
+                          disabled={busy || readOnly}
+                          onClick={() => triggerAction(action)}
+                        >
+                          {labels[action]}
+                        </button>
+                      ),
+                    )}
                   </div>
                 </footer>
               )}

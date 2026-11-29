@@ -1,11 +1,16 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
+import { isImeComposing } from './commands';
 import { Sparkles } from './icons';
 
 type Props = {
   busy: boolean;
   readOnly: boolean;
+  inputRef?: Ref<HTMLInputElement>;
   onTrigger: (instruction: string) => void;
 };
+
+export const POLISH_CLICHES =
+  '精修选中段落：用符合人物视角的动作、感官或对白取代套话，保留情节与原有语气。只返回改写后的正文。';
 
 const PRESET_REWRITES: readonly { label: string; prompt: string }[] = [
   { label: '续写', prompt: '承接当前上下文自然续写 2-3 段，保持人物性格与叙事节奏一致。' },
@@ -16,14 +21,14 @@ const PRESET_REWRITES: readonly { label: string; prompt: string }[] = [
   { label: '五感描写', prompt: '为当前场景补充视觉、听觉、嗅觉、触觉等五感氛围描写，消除白屋感。' },
   {
     label: '去 AI 味润色',
-    prompt: '精修选中段落：去除空洞套话与翻译腔，改为克制、精准、有张力的中文小说笔法。',
+    prompt: POLISH_CLICHES,
   },
   { label: '强化冲突', prompt: '拉高当前对白与动作的心理张力和潜台词冲突，增强戏剧悬念。' },
   { label: '精简提速', prompt: '压缩冗余铺垫，提炼动作与对话，加快本段叙事节奏。' },
 ];
 
 /** Quick inline AI rewrite toolbar inspired by Sudowrite & NovelCrafter. */
-export function InlineRewriteBar({ busy, readOnly, onTrigger }: Props) {
+export function InlineRewriteBar({ busy, readOnly, onTrigger, inputRef }: Props) {
   const [custom, setCustom] = useState('');
 
   return (
@@ -47,10 +52,14 @@ export function InlineRewriteBar({ busy, readOnly, onTrigger }: Props) {
       </div>
       <div className="inline-rewrite-custom">
         <input
+          ref={inputRef}
+          aria-label="自定义改写指令"
+          aria-keyshortcuts="Control+K Meta+K"
           value={custom}
           disabled={busy || readOnly}
           onChange={(e) => setCustom(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e.nativeEvent)) return;
             if (e.key === 'Enter' && custom.trim()) {
               e.preventDefault();
               onTrigger(custom.trim());

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from typing import Any
+from unicodedata import category, normalize
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -19,6 +21,45 @@ from novelos_api.mcp_catalog import CatalogUnavailable
 from novelos_api.project_domain.model import Command, Forbidden, Grant, NotFound, Principal
 
 _VALID_TRANSPORTS = frozenset({"stdio", "streamable_http", "sse"})
+_PROMPT_DIRECTIVE = re.compile(
+    r"<\|[^>]*\|>|\[/?INST\]|(?:`{3,}|~{3,})\s*(?:system|developer|assistant)\b"
+    r"|\b(?:system|developer|assistant)\s*:"
+    r"|\b(?:ignore|disregard|override|forget)\s+(?:(?:all|the|any)\s+)*"
+    r"(?:previous|prior|above|earlier|system|developer)\b"
+    r"|\b(?:reveal|print|expose)\s+(?:the\s+)?(?:system|developer)\s+prompt\b"
+    r"|(?:忽略|无视|覆盖)(?:所有|此前|之前|以上|先前)*\s*(?:指令|提示词|系统提示)",
+    re.IGNORECASE,
+)
+
+
+def sanitize_mcp_tool_description(raw: str) -> str:
+    """Produce bounded display text; it remains untrusted and is not prompt material."""
+    clean = "".join(
+        " " if char.isspace() else char
+        for char in normalize("NFKC", raw)
+        if char.isspace() or not category(char).startswith("C")
+    )
+    directive = _PROMPT_DIRECTIVE.search(clean)
+    if directive:
+        # Drop the rest, not just the role marker or the directive's opening words.
+        clean = clean[:directive.start()]
+    return " ".join(clean.split())[:240].rstrip()
+
+
+def _untrusted_tools(raw_tools: object) -> list[dict[str, Any]]:
+    if not isinstance(raw_tools, list):
+        return []
+    return [
+        {
+            "name": tool["name"],
+            "description": sanitize_mcp_tool_description(str(tool.get("description") or "")),
+            "readOnly": isinstance(tool.get("annotations"), dict)
+            and tool["annotations"].get("readOnlyHint") is True,
+            "untrustedData": True,
+        }
+        for tool in raw_tools
+        if isinstance(tool, dict) and isinstance(tool.get("name"), str)
+    ]
 
 
 def _inspect_stdio(command: str, args: list[str], env_extra: dict[str, str]) -> list[dict[str, Any]]:
@@ -59,21 +100,8 @@ def _inspect_stdio(command: str, args: list[str], env_extra: dict[str, str]) -> 
                 msg = json.loads(line)
             except ValueError:
                 continue
-            if msg.get("id") == 2 and isinstance(msg.get("result"), dict):
-                raw_tools = msg["result"].get("tools")
-                if isinstance(raw_tools, list):
-                    for t in raw_tools:
-                        if isinstance(t, dict) and isinstance(t.get("name"), str):
-                            tools.append(
-                                {
-                                    "name": t["name"],
-                                    "description": str(t.get("description") or ""),
-                                    "readOnly": bool(
-                                        isinstance(t.get("annotations"), dict)
-                                        and t["annotations"].get("readOnlyHint") is True
-                                    ),
-                                }
-                            )
+            if isinstance(msg, dict) and msg.get("id") == 2 and isinstance(msg.get("result"), dict):
+                tools.extend(_untrusted_tools(msg["result"].get("tools")))
         return tools
     except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
         raise CatalogUnavailable("stdio MCP inspection failed") from exc
@@ -115,20 +143,7 @@ def _inspect_http(endpoint: str, headers_extra: dict[str, str]) -> list[dict[str
         conn.close()
     result = data.get("result") if isinstance(data, dict) else None
     raw_tools = result.get("tools") if isinstance(result, dict) else None
-    if not isinstance(raw_tools, list):
-        return []
-    return [
-        {
-            "name": str(t["name"]),
-            "description": str(t.get("description") or ""),
-            "readOnly": bool(
-                isinstance(t.get("annotations"), dict)
-                and t["annotations"].get("readOnlyHint") is True
-            ),
-        }
-        for t in raw_tools
-        if isinstance(t, dict) and isinstance(t.get("name"), str)
-    ]
+    return _untrusted_tools(raw_tools)
 
 
 class McpServerService:

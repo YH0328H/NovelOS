@@ -5,11 +5,11 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
 from time import monotonic
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
 from novelos_api.model_gateway import (
@@ -550,6 +550,8 @@ class ChannelProvider:
             )
             return f"{prefix}:{action}key={quote(self._key, safe='')}", headers
         if self.config.provider_type == "ollama":
+            if stream and not self._verbatim:
+                return f"{self._normalized_url.removesuffix('/v1')}/api/chat", headers
             url = self._normalized_url if self._verbatim else f"{self._normalized_url}/v1/chat/completions"
             return url, headers
         if self._key:
@@ -608,6 +610,20 @@ class ChannelProvider:
         timeout: float = 60.0,
     ) -> ProviderOutput:
         """Multi-turn freeform chat respecting the channel's official Prompt Caching template."""
+        payload = self._chat_payload(system_text, messages, max_output_tokens)
+        url, headers = self._endpoint()
+        data = _request_json(
+            "POST",
+            url,
+            headers,
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            timeout=timeout,
+        )
+        return ProviderOutput(_extract_text(self.config.provider_type, data), *normalize_usage(data))
+
+    def _chat_payload(
+        self, system_text: str, messages: list[dict[str, str]], max_output_tokens: int
+    ) -> dict[str, object]:
         if self.config.provider_type == "anthropic":
             sys_block: object = system_text
             if self._resolved_cache in ("anthropic_ephemeral_5m", "anthropic_ephemeral_1h"):
@@ -654,17 +670,48 @@ class ChannelProvider:
             if self._resolved_cache == "openai_prefix_key" and self.cache_key:
                 payload["prompt_cache_key"] = self.cache_key[:64]
 
-        url, headers = self._endpoint(stream=False)
-        data = _request_json(
-            "POST",
-            url,
-            headers,
-            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            timeout=timeout,
-        )
-        text = _extract_text(self.config.provider_type, data)
-        inp, out, c_read, c_write, reasoning = normalize_usage(data)
-        return ProviderOutput(text, inp, out, c_read, c_write, reasoning)
+        return payload
+
+    def chat_stream(
+        self,
+        *,
+        system_text: str,
+        messages: list[dict[str, str]],
+        max_output_tokens: int = 4096,
+        timeout: float = 90.0,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> ProviderOutput:
+        protocol = self.config.provider_type
+        payload = self._chat_payload(system_text, messages, max_output_tokens)
+        if protocol != "gemini":
+            payload["stream"] = True
+        if protocol == "openai_compatible":
+            payload["stream_options"] = {"include_usage": True}
+        url, headers = self._endpoint(stream=True)
+        if protocol == "ollama" and urlsplit(url).path.endswith("/api/chat"):
+            payload.pop(self.config.token_limit_field, None)
+            payload["options"] = {"num_predict": max_output_tokens}
+        try:
+            parsed = urlsplit(url)
+            assert parsed.hostname is not None
+            transport = HTTPSConnection if parsed.scheme == "https" else HTTPConnection
+            conn = transport(parsed.hostname, parsed.port, timeout=timeout)
+            try:
+                path = parsed.path or "/"
+                if parsed.query:
+                    path = f"{path}?{parsed.query}"
+                conn.request("POST", path, json.dumps(payload, ensure_ascii=False).encode(), headers)
+                with conn.getresponse() as response:
+                    if response.status != 200:
+                        raise ModelError("MODEL_UNAVAILABLE")
+                    return _read_chat_stream(response, protocol, on_event)
+            finally:
+                conn.close()
+        except (OSError, HTTPException, ValueError, RecursionError, ModelError):
+            return self.chat(
+                system_text=system_text, messages=messages,
+                max_output_tokens=max_output_tokens, timeout=timeout,
+            )
 
     def test(self) -> dict[str, object]:
         started = monotonic()
@@ -682,6 +729,98 @@ class ChannelProvider:
             "cacheReadTokens": output.cache_read_tokens,
             "cacheWriteTokens": output.cache_write_tokens,
         }
+
+
+def _stream_records(response: HTTPResponse) -> Iterator[str]:
+    size = 0
+    fields: list[str] = []
+    while raw := response.readline(_MAX_BODY - size + 1):
+        size += len(raw)
+        if size > _MAX_BODY:
+            raise ModelError("Remote response exceeds size limit")
+        line = raw.decode("utf-8").rstrip("\r\n")
+        if line.startswith("data:"):
+            fields.append(line[5:].removeprefix(" "))
+        elif not line and fields:
+            yield "\n".join(fields)
+            fields.clear()
+        elif not fields and line.lstrip().startswith("{"):
+            yield line
+    if fields:
+        yield "\n".join(fields)
+
+
+def _object(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _first(value: object) -> dict[str, Any]:
+    return _object(value[0]) if isinstance(value, list) and value else {}
+
+
+def _read_chat_stream(
+    response: HTTPResponse, protocol: str, on_event: Callable[[dict[str, Any]], None] | None
+) -> ProviderOutput:
+    chunks: list[str] = []
+    usage: dict[str, Any] = {}
+    finished = False
+    for record in _stream_records(response):
+        if record == "[DONE]":
+            finished = True
+            break
+        data = _object(json.loads(record))
+        kind = data.get("type")
+        if not data or "error" in data or kind == "error":
+            raise ModelError("MODEL_INVALID_RESPONSE")
+        usage.update(_object(data.get("usage")))
+        events: list[tuple[str, object]] = []
+        stop: object = None
+        if protocol == "anthropic":
+            delta = _object(data.get("delta"))
+            if kind == "message_start":
+                usage.update(_object(_object(data.get("message")).get("usage")))
+            elif kind == "content_block_delta":
+                events = [("thinking", delta.get("thinking")), ("delta", delta.get("text"))]
+            elif kind == "message_delta":
+                stop = delta.get("stop_reason")
+            elif kind == "message_stop":
+                finished = True
+        elif protocol == "gemini":
+            usage.update(_object(data.get("usageMetadata")))
+            candidate = _first(data.get("candidates"))
+            stop = candidate.get("finishReason")
+            parts = _object(candidate.get("content")).get("parts")
+            if isinstance(parts, list):
+                events = [
+                    ("thinking" if part.get("thought") is True else "delta", part.get("text"))
+                    for part in parts if isinstance(part, dict)
+                ]
+        elif protocol == "ollama" and "message" in data:
+            message = _object(data["message"])
+            events = [("thinking", message.get("thinking")), ("delta", message.get("content"))]
+            if data.get("done") is True:
+                finished = True
+                stop = data.get("done_reason")
+                usage.update(prompt_tokens=data.get("prompt_eval_count"), completion_tokens=data.get("eval_count"))
+        else:
+            choice = _first(data.get("choices"))
+            delta = _object(choice.get("delta"))
+            events = [("thinking", delta.get("reasoning_content")), ("delta", delta.get("content"))]
+            stop = choice.get("finish_reason")
+        if stop in ("length", "max_tokens", "MAX_TOKENS"):
+            raise ModelError("MODEL_OUTPUT_TRUNCATED")
+        if stop and protocol != "anthropic":
+            finished = True
+        for event, content in events:
+            if isinstance(content, str) and content:
+                if event == "delta":
+                    chunks.append(content)
+                if on_event is not None:
+                    on_event({"event": event, "text": content})
+    if not chunks or not finished:
+        raise ModelError("MODEL_INVALID_RESPONSE")
+    usage_key = "usageMetadata" if protocol == "gemini" else "usage"
+    return ProviderOutput("".join(chunks), *normalize_usage({usage_key: usage}))
 
 
 def _extract_text(provider_type: str, data: dict[str, object]) -> str:

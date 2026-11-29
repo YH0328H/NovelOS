@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import TextIOWrapper
 from os import getenv
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
@@ -17,13 +18,18 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from alembic.util.exc import CommandError
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from novelos_api.chapter_context import context_cache, default_cache_capacity
 from novelos_api.chapter_writer import WRITER_CONTEXT_BUDGET, parse_task_style
 from novelos_api.command_overview import overview
 from novelos_api.connector_calls import AlreadySubmitted
-from novelos_api.conversations import BUILTIN_AGENTS, ConversationService
+from novelos_api.conversations import (
+    BUILTIN_AGENTS,
+    ConversationService,
+    require_conversation_branch,
+)
 from novelos_api.core.database import Database
 from novelos_api.core.local_secret import protect, unprotect
 from novelos_api.creative_ecosystem import (
@@ -40,6 +46,7 @@ from novelos_api.desktop_workspace import (
     _integer,
     open_workspace,
 )
+from novelos_api.director_orchestrator import DirectorOrchestrator
 from novelos_api.lorebook_engine import LorebookService
 from novelos_api.mcp_catalog import CatalogUnavailable, ToolChanged
 from novelos_api.mcp_runtime import McpServerService
@@ -440,6 +447,7 @@ class DesktopSessions:
         self._remote: dict[UUID, RemoteProvider] = {}
         self._saved_remote_leases: set[UUID] = set()
         self.previews = PreviewJobs()
+        self._preview_branch: tuple[str, str, str] | None = None
         self.workflows = WorkflowExecutor()
         self._local_model = profile.local_model()
         context_cache.configure(profile.cache_preference()[1])
@@ -725,11 +733,12 @@ class DesktopSessions:
         self, window: str, lease: UUID, call: WorkspaceCall, actor: Principal, db: Database
     ) -> object:
         store = WorkflowStore(db, actor, call.grant)
+        branch_key = (str(db.engine.url), store.scope["project"], store.scope["branch"])
         op, r = call.op, call.request
         if op == "workflow.analysisList":
             return store.list_analysis(None if r["after"] is None else _id(r["after"]))
         if op in ("workflow.list", "workflow.read"):
-            owner, pending = self.workflows.dispatch_snapshot(str(db.engine.url))
+            owner, pending = self.workflows.dispatch_snapshot(branch_key[0], branch_key)
 
             def dispatch(item):
                 if item["state"] == "Queued":
@@ -950,11 +959,11 @@ class DesktopSessions:
                 }
                 if amended["tokens"] > 262144 or amended["seconds"] > 600:
                     raise ValueError("Workflow budget amendment exceeds allowed limits")
-            state = store.control(run, command, action, self.workflows.owner, budget=amended)
+            state = store.control(run, command, action, self.workflows.owner_for(branch_key), budget=amended)
             if state != "Queued":
                 self.workflows.drop_pending((str(db.engine.url), run))
                 return {"id": run, "state": state}
-            item = store.read(run, self.workflows.owner)
+            item = store.read(run, self.workflows.owner_for(branch_key))
             definition = item["definition"]
             specialist_review = any(step["id"] == "specialist_assess" for step in item["plan"])
             chapter, version, request = (
@@ -1044,11 +1053,17 @@ class DesktopSessions:
                 worker_db.close()
                 raise
 
+        def slot_busy() -> bool:
+            preview = self.previews.busy
+            return (preview and self._preview_branch == branch_key) or not self.workflows.available(
+                branch_key, preview_active=preview
+            )
+
         started = self.workflows.schedule(
             (url, run),
             launch,
             authorized,
-            lambda: self.previews.busy,
+            slot_busy,
             priority=priority,
         )
         return {"id": run, "state": "Running" if started else "Queued"}
@@ -1066,12 +1081,55 @@ class DesktopSessions:
         self._saved_remote_leases.clear()
 
 
+def _ghost_complete(
+    sessions: DesktopSessions, db: Database, principal: Principal, call: WorkspaceCall
+) -> dict[str, str]:
+    before = call.request["beforeCursor"]
+    after = call.request.get("afterCursor", "")
+    title = call.request.get("chapterTitle", "")
+    if not isinstance(before, str) or not isinstance(after, str) or not isinstance(title, str):
+        raise TypeError("Invalid writer context")
+    before = before[-800:]
+    activation = LorebookService(db, principal, call.grant).simulate_activation(
+        before, total_budget=1024
+    )
+    # Activation charges each entry its token allowance even when its stored text is longer.
+    lore = "\n".join(
+        hit["content"][: hit["tokens"] * 3 // 2] for hit in activation["activated"]
+    )
+    offline = {"suggestion": "", "provider": "offline", "model": "none"}
+    try:
+        provider = sessions.channel_provider("writer")
+        if provider is None:
+            return offline
+        response = provider.chat(
+            system_text=(
+                "请沿用作者的语言、叙述视角和文风，在光标处自然续写一至两句。"
+                "参考命中的世界书设定并衔接后文。只输出可直接插入的正文，"
+                "不重复已有文本，不加标题、说明、引号包装或 Markdown。"
+            ),
+            messages=[{"role": "user", "content": (
+                f"章节标题：{title[:160]}\n世界书设定：\n{lore}\n"
+                f"光标前正文：\n{before}\n光标后正文：\n{after[:240]}"
+            )}],
+            max_output_tokens=160,
+            timeout=8.0,
+        )
+        suggestion = response.text
+        if not suggestion.strip():
+            return offline
+        return {"suggestion": suggestion, "provider": provider.config.name, "model": provider.model}
+    except (ModelError, OSError, ValueError):
+        return offline
+
+
 def _request(
     sessions: DesktopSessions,
     message: object,
     generation: UUID | None = None,
     *,
     selection: sqlite3.Connection | None = None,
+    emit_stream: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, object]:
     if not isinstance(message, dict) or set(message) not in (
         {"op", "window"},
@@ -1095,6 +1153,20 @@ def _request(
             call = WorkspaceCall(message["request"])
             principal = sessions.authorize_workspace(window, token, call)
             lease = sessions.preview_lease(window, token)
+
+            def stream(event: dict[str, Any]) -> None:
+                if emit_stream is not None:
+                    frame = {**event, "stream": True, "op": call.op}
+                    if thread_id := call.request.get("threadId"):
+                        frame["threadId"] = str(thread_id)
+                    content = frame.get("text")
+                    if isinstance(content, str) and len(content) > 4096:
+                        for offset in range(0, len(content), 4096):
+                            emit_stream({**frame, "text": content[offset:offset + 4096]})
+                    else:
+                        emit_stream(frame)
+
+            on_stream = stream if emit_stream is not None else None
             if call.op == "chat.agents":
                 principal.require(call.grant)
                 return {"ok": True, "data": BUILTIN_AGENTS}
@@ -1130,12 +1202,48 @@ def _request(
             db = open_workspace(sessions.profile.root, principal.author_id, generation)
             try:
                 if call.op == "runtime.overview":
-                    return {"ok": True, "data": overview(db, principal, sessions.workflows.owner)}
+                    # The legacy projection accepts one owner. Merge the live branch rows
+                    # so a second worker isn't reported as an interrupted run.
+                    owners = sessions.workflows.active_owners
+                    summaries = overview(db, principal, owners.pop() if owners else None)
+                    by_branch = {(r["projectId"], r["branchId"]): r for r in summaries}
+                    for owner in owners:
+                        for row in overview(db, principal, owner):
+                            if row["running"]:
+                                by_branch[row["projectId"], row["branchId"]].update(row)
+                    return {"ok": True, "data": summaries}
+                if call.op == "writer.ghostComplete":
+                    return {"ok": True, "data": _ghost_complete(sessions, db, principal, call)}
                 if call.op.startswith("lorebook."):
                     lb = LorebookService(db, principal, call.grant)
                     req = call.request
                     if call.op == "lorebook.list":
                         return {"ok": True, "data": lb.list_entries()}
+                    if call.op == "lorebook.progressions":
+                        scope = {
+                            "author": str(principal.author_id),
+                            "project": str(call.grant.project_id),
+                            "branch": str(call.grant.branch_id),
+                        }
+                        with db.session() as session:
+                            require_conversation_branch(session, scope, writable=False)
+                            rows = session.execute(text("""WITH entry AS (
+                                SELECT title,keys_json,secondary_keys_json FROM lorebook_entries
+                                WHERE author_id=:author AND project_id=:project AND branch_id=:branch AND id=:id
+                            ), terms AS (
+                                SELECT title AS term FROM entry
+                                UNION SELECT value FROM entry,json_each(keys_json)
+                                UNION SELECT value FROM entry,json_each(secondary_keys_json)
+                            )
+                            SELECT id, source_entity AS sourceEntity, relation, target_entity AS targetEntity,
+                                valid_from_chapter AS validFromChapter, valid_to_chapter AS validToChapter
+                            FROM temporal_edges
+                            WHERE author_id=:author AND project_id=:project AND branch_id=:branch
+                                AND EXISTS (SELECT 1 FROM terms WHERE term<>'' AND (
+                                    instr(lower(source_entity),lower(term))>0 OR
+                                    instr(lower(target_entity),lower(term))>0))
+                            ORDER BY valid_from_chapter,id"""), {**scope, "id": str(_id(req["id"]))}).mappings()
+                            return {"ok": True, "data": [dict(row) for row in rows]}
                     if call.op == "lorebook.save":
                         return {"ok": True, "data": lb.save_entry(req)}
                     if call.op == "lorebook.delete":
@@ -1152,6 +1260,17 @@ def _request(
                 if call.op.startswith("memgraph."):
                     mg = MemoryGraphService(db, principal, call.grant)
                     req = call.request
+                    if call.op == "memgraph.foreshadowingBoard":
+                        return {"ok": True, "data": mg.foreshadowing_board()}
+                    if call.op == "memgraph.digestChapter":
+                        try:
+                            digest_provider = sessions.channel_provider("chat")
+                        except (ModelError, ValueError):
+                            digest_provider = None
+                        return {"ok": True, "data": mg.digest_chapter(
+                            chapter_num=req["chapterNum"], chapter_title=req["chapterTitle"],
+                            content=req["content"], provider=digest_provider,
+                        )}
                     if call.op == "memgraph.atomsList":
                         return {"ok": True, "data": mg.list_atoms(req.get("tier"))}
                     if call.op == "memgraph.atomSave":
@@ -1278,6 +1397,21 @@ def _request(
                     if call.op == "skills.delete":
                         sk.delete_skill(str(req["id"]))
                         return {"ok": True, "data": None}
+                if call.op.startswith("director."):
+                    director = DirectorOrchestrator(db, principal, call.grant)
+                    req = call.request
+                    if call.op == "director.dispatch":
+                        provider = sessions.channel_provider("chat")
+                        dispatched = director.dispatch(
+                            brief=str(req.get("brief") or ""),
+                            thread_id=str(req["threadId"]) if req.get("threadId") else None,
+                            provider=provider,
+                            on_stream=on_stream,
+                        )
+                        stream({"event": "done"})
+                        return {"ok": True, "data": dispatched}
+                    if call.op == "director.apply":
+                        return {"ok": True, "data": director.apply(list(req["tasks"]))}
                 if call.op.startswith("chat."):
                     svc = ConversationService(db, principal, call.grant)
                     req = call.request
@@ -1295,20 +1429,26 @@ def _request(
                         }
                     if call.op == "chat.threadRead":
                         return {"ok": True, "data": svc.read_thread(str(req["threadId"]))}
+                    if call.op == "chat.threadFork":
+                        return {"ok": True, "data": svc.fork_thread(
+                            str(_id(req["threadId"])),
+                            up_to_seq=_integer(req["upToSeq"], 1),
+                            title=req.get("title"),
+                        )}
                     if call.op == "chat.threadDelete":
                         svc.delete_thread(str(req["threadId"]))
                         return {"ok": True, "data": None}
                     if call.op == "chat.send":
                         provider = sessions.channel_provider("chat")
-                        return {
-                            "ok": True,
-                            "data": svc.send_message(
-                                str(req["threadId"]),
-                                str(req["content"]),
-                                provider=provider,
-                                citations=req.get("citations"),
-                            ),
-                        }
+                        updated = svc.send_message(
+                            str(req["threadId"]),
+                            str(req["content"]),
+                            provider=provider,
+                            citations=req.get("citations"),
+                            on_stream=on_stream,
+                        )
+                        stream({"event": "done"})
+                        return {"ok": True, "data": updated}
                     if call.op == "chat.compact":
                         return {
                             "ok": True,
@@ -1352,28 +1492,27 @@ def _request(
                 if call.is_preview:
                     with sessions.workflows.model_slot:
                         start = call.op.endswith("Start") or call.op == "advisor.start"
-                        if start and (
-                            sessions.workflows.owner is not None or sessions.workflows.has_pending
-                        ):
+                        branch_key = (str(db.engine.url), str(call.grant.project_id), str(call.grant.branch_id))
+                        if start and not sessions.workflows.available(branch_key):
                             raise ModelBusy()
-                        return {
-                            "ok": True,
-                            "data": call.preview(
-                                principal,
-                                db,
-                                lease,
-                                sessions.previews,
-                                sessions.selected_gateway(lease) if start else None,
-                                authorized=sessions.model_authorization(window, lease),
-                                review_gateway=sessions.selected_gateway(lease, review=True)
-                                if call.op == "story.continuityStart"
-                                or (
-                                    call.op == "agent.previewStart"
-                                    and call.request.get("evaluate") is True
-                                )
-                                else None,
-                            ),
-                        }
+                        preview_result = call.preview(
+                            principal,
+                            db,
+                            lease,
+                            sessions.previews,
+                            sessions.selected_gateway(lease) if start else None,
+                            authorized=sessions.model_authorization(window, lease),
+                            review_gateway=sessions.selected_gateway(lease, review=True)
+                            if call.op == "story.continuityStart"
+                            or (
+                                call.op == "agent.previewStart"
+                                and call.request.get("evaluate") is True
+                            )
+                            else None,
+                        )
+                        if start:
+                            sessions._preview_branch = branch_key
+                        return {"ok": True, "data": preview_result}
                 manager = ProjectStateManager(SQLiteProjectStorage(db))
                 return {
                     "ok": True,
@@ -1445,6 +1584,12 @@ def _request(
 def main() -> int:
     if len(sys.argv) != 2 or sys.stdin.isatty() or sys.stdout.isatty():
         return 2
+
+    def write_stream(frame: dict[str, Any]) -> None:
+        print(json.dumps(frame, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+    if isinstance(sys.stdout, TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     try:
         from novelos_api.workspace_selection import selected, workspace_guard
 
@@ -1461,6 +1606,7 @@ def main() -> int:
                             json.loads(frame),
                             selected(guard, profile.author),
                             selection=guard,
+                            emit_stream=write_stream,
                         )
                     except (ValueError, IdentityRejected):
                         reply = {"ok": False}

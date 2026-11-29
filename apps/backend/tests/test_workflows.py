@@ -105,6 +105,61 @@ def test_scheduler_orders_waiting_work_by_priority_then_arrival():
     assert executor.dispatch_snapshot("workspace") == (None, set())
 
 
+@pytest.mark.parametrize("slots", [1, 3])
+def test_parallel_branches_respect_capacity_and_drain_queue(tmp_path: Path, monkeypatch, slots):
+    release = Event()
+
+    class Provider:
+        name = "fixture"
+        model = "parallel-test"
+
+        def generate(self, request):
+            assert release.wait(15)
+            body = '{"findings":[]}' if "findings" in request.schema["properties"] else '{"text":"Draft"}'
+            return ProviderOutput(body, 35, 15)
+
+    monkeypatch.setattr(desktop_identity, "_configured_gateway", lambda: ModelGateway(Provider()))
+    sessions = DesktopSessions(Profile(tmp_path.resolve()))
+    if slots == 1:
+        sessions.workflows = WorkflowExecutor(max_concurrent=1)
+    token, _ = sessions.issue("main", None)
+
+    def call(op, **fields):
+        return _request(sessions, {"op": "workspace", "window": "main", "credential": token,
+                                   "request": {"op": op, **fields}})
+
+    try:
+        project = call("project.create", name="Parallel", commandId=str(uuid4()))["data"]
+        project_id = str(project["project_id"])
+        runs = []
+        for index in range(slots + 1):
+            branch = project if index == 0 else call("branch.create", projectId=project_id,
+                expected=1, commandId=str(uuid4()), name=f"Fork {index}")["data"]
+            scope = {"projectId": project_id, "branchId": str(branch["branch_id"])}
+            chapter = call("story.save", **scope, id=None, expected=0, commandId=str(uuid4()),
+                           draft={"kind": "chapter", "title": "Test", "notes": "", "order": 1,
+                                  "references": {}})["data"]
+            request = {**scope, "id": chapter["id"], "version": 1, "brief": "Draft", "tokens": 32768, "seconds": 30}
+            result = call("workflow.start", **request, commandId=str(uuid4()))["data"]
+            assert result["state"] == ("Running" if index < slots else "Queued")
+            runs.append((scope, result["id"]))
+        assert len(sessions.workflows.active_owners) == slots
+        assert sessions.workflows.owner in sessions.workflows.active_owners
+        assert call("story.writerStart", **scope, id=chapter["id"], version=1, brief="Preview")["error"] == "MODEL_BUSY"
+        for scope, run in runs[:-1]:
+            assert call("workflow.read", **scope, runId=run)["data"]["state"] == "Running"
+        release.set()
+        deadline = monotonic() + 10
+        while sessions.workflows.has_pending or sessions.workflows.active_owners:
+            assert monotonic() < deadline
+            sleep(0.02)
+        for scope, run in runs:
+            assert call("workflow.read", **scope, runId=run)["data"]["state"] == "Reviewing"
+    finally:
+        release.set()
+        sessions.close()
+
+
 def test_author_can_raise_exhausted_task_budget(tmp_path: Path, monkeypatch):
     calls = []
 

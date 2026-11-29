@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { explain, workspace } from './workspace-api';
+import { ConfirmButton } from './ui/ConfirmPopover';
 import {
   MAX_IMPORT_FILE_BYTES,
   splitManuscriptChapters,
@@ -52,13 +53,6 @@ export function ManuscriptImport({
 
   async function importAll() {
     if (readOnly || busy || !parsed.chapters.length || hasOversized || hasEmptyTitle) return;
-    if (
-      !window.confirm(
-        `确认将预览的 ${parsed.chapters.length} 章导入为当前分支的章节草稿？\n（仅普通写入，不会自动提交到正史 Canon）`,
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     setError('');
     setStatus('');
@@ -215,13 +209,12 @@ export function ManuscriptImport({
             ))}
           </ul>
           <div className="work-row">
-            <button
-              type="button"
+            <ConfirmButton
               disabled={busy || hasOversized || hasEmptyTitle}
-              onClick={() => void importAll()}
-            >
-              确认批量导入 {parsed.chapters.length} 章草稿
-            </button>
+              label={`批量导入 ${parsed.chapters.length} 章草稿`}
+              message="导入为当前分支的章节草稿，不会自动提交到正史。"
+              onConfirm={() => void importAll()}
+            />
             <button
               type="button"
               disabled={busy}

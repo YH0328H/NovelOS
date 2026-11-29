@@ -30,3 +30,10 @@ test('Tauri grants only the desktop identity command to local application webvie
     'http://127.0.0.1:18000',
   ]);
 });
+
+test('stream frames use the requesting WebView IPC channel without an app event broadcast', () => {
+  const host = readFileSync(new URL('../src-tauri/src/identity.rs', import.meta.url), 'utf8');
+  assert.match(host, /id\.channel_on\(webview\.as_ref\(\)\.clone\(\)\)/);
+  assert.match(host, /channel\.send\(value\)/);
+  assert.doesNotMatch(host, /\.emit(?:_to)?\(/);
+});

@@ -1,3 +1,4 @@
+import { FormCard } from './ui/ConfirmPopover';
 import { useEffect, useState } from 'react';
 import type {
   DesktopOperations,
@@ -216,27 +217,30 @@ export function StyleExperience({
               );
             }}
           >
-            <fieldset disabled={busy}>
-              <legend>正文版本对照</legend>
+            <FormCard heading={<>正文版本对照</>}>
               {pairs.map((pair, index) => (
                 <div className="work-row" key={index}>
                   <label>
                     章节 {index + 1}{' '}
                     <select
+                      disabled={busy}
                       value={pair.chapterId}
                       required
                       onChange={(event) =>
                         edit(index, { ...blank(), chapterId: event.currentTarget.value })
                       }
                     >
-                      <option value="">选择章节</option>
+                      <option disabled={busy} value="">
+                        选择章节
+                      </option>
                       {chapters?.map((item) => (
                         <option
                           key={item.id}
                           value={item.id}
-                          disabled={pairs.some(
-                            (other, i) => i !== index && other.chapterId === item.id,
-                          )}
+                          disabled={
+                            busy ||
+                            pairs.some((other, i) => i !== index && other.chapterId === item.id)
+                          }
                         >
                           {item.title}
                         </option>
@@ -252,6 +256,7 @@ export function StyleExperience({
                   />
                   {pairs.length > 1 && (
                     <button
+                      disabled={busy}
                       type="button"
                       onClick={() => {
                         setPairs(pairs.filter((_, i) => i !== index));
@@ -266,7 +271,7 @@ export function StyleExperience({
               <div className="work-row">
                 <button
                   type="button"
-                  disabled={pairs.length >= 5}
+                  disabled={busy || pairs.length >= 5}
                   onClick={() => {
                     setPairs([...pairs, blank()]);
                     setResult(undefined);
@@ -274,9 +279,9 @@ export function StyleExperience({
                 >
                   添加章节对照
                 </button>
-                <button disabled={!valid}>比较所选版本</button>
+                <button disabled={busy || !valid}>比较所选版本</button>
               </div>
-            </fieldset>
+            </FormCard>
           </form>
           {result && (
             <>

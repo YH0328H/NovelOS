@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import {
   useCallback,
   useEffect,
@@ -21,6 +22,7 @@ import type {
   WritingSkill,
 } from '../../../packages/shared-types/desktop-workspace';
 import { explain, workspace } from './workspace-api';
+import { useToast } from './ui/ToastProvider';
 import { ChapterContinuity, ContextManifestSummary, ContextSources } from './ChapterContinuity';
 import { EntityCanon } from './EntityCanon';
 import { StyleProfile } from './StyleProfile';
@@ -34,7 +36,10 @@ import {
 import { exportChapterRevision } from './workspace-export';
 import { countManuscriptStats, diffManuscript, locateQuoteRange } from './writing-workbench';
 import { buildInlineDiffRows } from './approval-diff';
-import { InlineRewriteBar } from './ui/InlineRewriteBar';
+import { InlineRewriteBar, POLISH_CLICHES } from './ui/InlineRewriteBar';
+import { scanProseCliches } from './ui/narrative-diagnostics';
+import { WRITING_DELTA_EVENT } from './ui/GoalBar';
+import { InlineConfirmation, type PendingConfirmation } from './ui/RewindOverlay';
 import { isImeComposing } from './ui/commands';
 import {
   extractContextEntities,
@@ -77,6 +82,36 @@ const restrictionLabels = {
 type DefinitionRules = DesktopOperations['workflow.definitionRestrictionsRead'][1];
 
 type DrawerTab = 'context' | 'continuity' | 'writer' | 'style';
+
+const AUTOSAVE_KEY = 'novelos.chapterAutosave';
+const GHOST_KEY = 'novelos.chapterGhostCompletion';
+
+function preferenceEnabled(key: string) {
+  try {
+    return localStorage.getItem(key) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function persistPreference(key: string, enabled: boolean) {
+  try {
+    localStorage.setItem(key, enabled ? 'on' : 'off');
+  } catch {
+    // The in-memory preference remains usable in this window.
+  }
+}
+
+export function scheduleManuscriptAutosave(
+  clock: Pick<Window, 'setTimeout' | 'clearTimeout'>,
+  canSave: () => boolean,
+  save: () => void,
+) {
+  const timer = clock.setTimeout(() => {
+    if (canSave()) save();
+  }, 2500);
+  return () => clock.clearTimeout(timer);
+}
 
 function ManuscriptDiff({
   older,
@@ -122,6 +157,8 @@ export function ChapterWriter({
   metaSlot?: ReactNode;
 }) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('context');
+  const toast = useToast();
+  const [digesting, setDigesting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [editorFont, setEditorFont] = useState<'sm' | 'md' | 'lg'>('md');
   const [editorSerif, setEditorSerif] = useState(false);
@@ -137,6 +174,7 @@ export function ChapterWriter({
     text: string;
     jobId: string;
     model: string;
+    sourceText: string;
     selection: { from: number; to: number };
   }>();
   const inlineAbortRef = useRef<AbortController | null>(null);
@@ -144,6 +182,8 @@ export function ChapterWriter({
   const [contextBusy, setContextBusy] = useState(false);
   const [contextError, setContextError] = useState('');
   const editorRef = useRef<ManuscriptEditorHandle>(null);
+  const rewriteInput = useRef<HTMLInputElement>(null);
+  const [ghostEnabled, setGhostEnabled] = useState(() => preferenceEnabled(GHOST_KEY));
   const [located, setLocated] = useState<{
     quote: string;
     label: string;
@@ -161,7 +201,41 @@ export function ChapterWriter({
     { writerJobId: string; blueprint?: Receipt['blueprint'] } | { workflowId: string }
   >();
   const [manuscript, setManuscript] = useState('');
+  async function digestChapter() {
+    setDigesting(true);
+    try {
+      const chapter = await workspace('story.read', target);
+      const result = await workspace('memgraph.digestChapter', {
+        projectId: target.projectId,
+        branchId: target.branchId,
+        chapterNum: Math.max(1, chapter.order ?? 1),
+        chapterTitle: title,
+        content: manuscript.slice(0, 12000),
+      });
+      toast.push(result.summary, { tone: 'success' });
+    } catch (cause) {
+      toast.push(explain(cause), { tone: 'error' });
+    } finally {
+      setDigesting(false);
+    }
+  }
   const [saving, setSaving] = useState(false);
+  const [autosave, setAutosave] = useState(() => preferenceEnabled(AUTOSAVE_KEY));
+  const [automaticSave, setAutomaticSave] = useState(false);
+  const [savedAt, setSavedAt] = useState<Date>();
+  const [composing, setComposing] = useState(false);
+  const compositionRef = useRef(false);
+  const compositionEndTimer = useRef(0);
+  const editorHost = useRef<HTMLDivElement>(null);
+  const savingRef = useRef(false);
+  const [failedContent, setFailedContent] = useState<string>();
+  const [baseline, setBaseline] = useState<number>();
+  const [loadedChapter, setLoadedChapter] = useState<string>();
+  const chapterLoad = useRef(0);
+  const reportedCount = useRef<number | undefined>(undefined);
+  const [confirmation, setConfirmation] = useState<PendingConfirmation>();
+  const confirmAction = (message: string, action: () => void) =>
+    setConfirmation({ message, action });
   const [manuscriptError, setManuscriptError] = useState('');
   const [exportStatus, setExportStatus] = useState('');
   const [history, setHistory] = useState<ManuscriptRevision>();
@@ -268,6 +342,22 @@ export function ChapterWriter({
   const selectedStyleSkill = skills.find((item) => item.id === styleSkillId && item.enabled);
   const selectedPack = packs.find((item) => item.id === packId && item.enabled);
   const { projectId, branchId, id, version } = target;
+  const chapterKey = `${projectId}/${branchId}/${id}/${version}`;
+  const chapterReady = chapterKey === loadedChapter;
+  const requestGhost = useCallback(
+    async (beforeCursor: string, afterCursor: string) => {
+      if (compositionRef.current) return '';
+      const result = await workspace('writer.ghostComplete', {
+        projectId,
+        branchId,
+        beforeCursor,
+        afterCursor,
+        chapterTitle: title,
+      });
+      return result.suggestion;
+    },
+    [projectId, branchId, title],
+  );
 
   useEffect(() => {
     if (!definition || readOnly) return;
@@ -369,12 +459,20 @@ export function ChapterWriter({
 
   useEffect(() => {
     let mounted = true;
+    chapterLoad.current++;
     setAdopted(undefined);
+    setBaseline(undefined);
+    setSavedAt(undefined);
+    setFailedContent(undefined);
     void workspace('story.manuscriptRead', { projectId, branchId, id, version, revision: null })
       .then((value) => {
         if (!mounted) return;
         setSaved(value);
         setManuscript(value.content);
+        const initialCount = countManuscriptStats(value.content).nonSpaceChars;
+        reportedCount.current = initialCount;
+        setBaseline(initialCount);
+        setLoadedChapter(chapterKey);
         setPrevious(Math.max(1, value.revision - 1));
       })
       .catch((cause: unknown) => {
@@ -382,8 +480,9 @@ export function ChapterWriter({
       });
     return () => {
       mounted = false;
+      chapterLoad.current++;
     };
-  }, [projectId, branchId, id, version]);
+  }, [projectId, branchId, id, version, chapterKey]);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -558,30 +657,108 @@ export function ChapterWriter({
     }
   }
 
-  async function save() {
-    if (!saved || saving || readOnly || saved.content === manuscript) return;
-    setSaving(true);
-    setManuscriptError('');
-    try {
-      const value = await workspace('story.manuscriptSave', {
-        ...target,
-        expected: saved.revision,
-        content: manuscript,
-        ...adopted,
-      });
-      setSaved(value);
-      setAdopted(undefined);
-      setPrevious(Math.max(1, value.revision - 1));
-      setHistory(undefined);
-    } catch (cause) {
-      setManuscriptError(
-        adopted && cause === 'NOT_FOUND'
-          ? '建议已过期或来源已变更。请重新生成并采用建议；当前正文未丢失。'
-          : explain(cause),
-      );
-    } finally {
-      setSaving(false);
-    }
+  const isComposing = useCallback(() => {
+    const host = editorHost.current;
+    return (
+      compositionRef.current || (host !== null && EditorView.findFromDOM(host)?.composing === true)
+    );
+  }, []);
+
+  const save = useCallback(
+    async (automatic = false) => {
+      if (
+        !saved ||
+        !chapterReady ||
+        savingRef.current ||
+        readOnly ||
+        isComposing() ||
+        saved.content === manuscript
+      )
+        return;
+      const load = chapterLoad.current;
+      savingRef.current = true;
+      setSaving(true);
+      setAutomaticSave(automatic);
+      setManuscriptError('');
+      try {
+        const value = await workspace('story.manuscriptSave', {
+          projectId,
+          branchId,
+          id,
+          version,
+          expected: saved.revision,
+          content: manuscript,
+          ...adopted,
+        });
+        if (load !== chapterLoad.current) return;
+        setSaved(value);
+        setSavedAt(new Date());
+        setFailedContent(undefined);
+        setAdopted((current) => (current === adopted ? undefined : current));
+        setPrevious(Math.max(1, value.revision - 1));
+        setHistory(undefined);
+      } catch (cause) {
+        if (load !== chapterLoad.current) return;
+        setFailedContent(manuscript);
+        setManuscriptError(
+          adopted && cause === 'NOT_FOUND'
+            ? '建议已过期或来源已变更。请重新生成并采用建议；当前正文未丢失。'
+            : explain(cause),
+        );
+      } finally {
+        savingRef.current = false;
+        setSaving(false);
+      }
+    },
+    [
+      saved,
+      chapterReady,
+      readOnly,
+      isComposing,
+      manuscript,
+      projectId,
+      branchId,
+      id,
+      version,
+      adopted,
+    ],
+  );
+
+  useEffect(() => {
+    if (
+      !autosave ||
+      readOnly ||
+      !saved ||
+      !chapterReady ||
+      saved.content === manuscript ||
+      saving ||
+      composing ||
+      failedContent === manuscript
+    )
+      return;
+    return scheduleManuscriptAutosave(
+      window,
+      () => !isComposing(),
+      () => void save(true),
+    );
+  }, [
+    autosave,
+    readOnly,
+    saved,
+    chapterReady,
+    manuscript,
+    saving,
+    composing,
+    failedContent,
+    isComposing,
+    save,
+  ]);
+
+  useEffect(() => () => window.clearTimeout(compositionEndTimer.current), []);
+
+  function changeAutosave(enabled: boolean) {
+    setAutosave(enabled);
+    persistPreference(AUTOSAVE_KEY, enabled);
   }
 
   async function loadHistory() {
@@ -688,14 +865,29 @@ export function ChapterWriter({
     };
   }, [projectId, branchId, id, version]);
 
-  useEffect(() => () => inlineAbortRef.current?.abort(), []);
+  useEffect(() => {
+    setInlineBusy(false);
+    setInlineError('');
+    setInlinePatch(undefined);
+    return () => {
+      inlineAbortRef.current?.abort();
+      inlineAbortRef.current = null;
+    };
+  }, [chapterKey]);
 
-  async function requestInlinePatch(customPrompt?: string) {
+  async function requestInlinePatch(
+    customPrompt?: string,
+    selection?: { from: number; to: number; text: string },
+  ) {
     const promptText = (customPrompt ?? inlinePrompt).trim();
     if (readOnly || inlineAbortRef.current || !promptText) return;
-    const sel = editorRef.current?.getSelection() ?? { from: 0, to: 0, text: '' };
+    const sel = selection ?? editorRef.current?.getSelection() ?? { from: 0, to: 0, text: '' };
+    if (sel.text.length > 1800) {
+      setInlineError('局部改写每次最多 1,800 个字符，请缩小选区后重试。');
+      return;
+    }
     const scopedBrief = sel.text.trim()
-      ? `${promptText}\n\n【当前选中片段】\n${sel.text.slice(0, 1800)}`
+      ? `${promptText}\n\n【当前选中片段】\n${sel.text}`
       : promptText;
 
     const controller = new AbortController();
@@ -721,6 +913,7 @@ export function ChapterWriter({
             text: reply.preview.text,
             jobId,
             model: reply.preview.trace.model,
+            sourceText: manuscript,
             selection: { from: sel.from, to: sel.to },
           });
           return;
@@ -738,6 +931,10 @@ export function ChapterWriter({
 
   function applyInlinePatch(mode: PatchMergeMode) {
     if (!inlinePatch || readOnly) return;
+    if (mode !== 'append' && inlinePatch.sourceText !== manuscript) {
+      setInlineError('生成预览后正文已修改，请重新生成后再替换。');
+      return;
+    }
     const next = mergeAiPatchIntoDraft(manuscript, inlinePatch.text, mode, inlinePatch.selection);
     setManuscript(next);
     setAdopted({ writerJobId: inlinePatch.jobId });
@@ -759,7 +956,7 @@ export function ChapterWriter({
   }
 
   function handleEditorKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (isImeComposing(event)) return;
+    if (isComposing() || isImeComposing(event.nativeEvent)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       void save();
@@ -798,8 +995,36 @@ export function ChapterWriter({
     return buildInlineDiffRows(baseText, inlinePatch.text);
   }, [inlinePatch, manuscript]);
 
-  const stats = countManuscriptStats(manuscript);
-  const isDirty = saved !== undefined && saved.content !== manuscript;
+  const stats = useMemo(() => countManuscriptStats(manuscript), [manuscript]);
+  const diagnostics = useMemo(() => scanProseCliches(manuscript), [manuscript]);
+
+  function polishCliches() {
+    const selection = editorRef.current?.getSelection();
+    if (selection?.text.trim()) {
+      void requestInlinePatch(POLISH_CLICHES, selection);
+      return;
+    }
+    // Preview the first affected paragraph. Bound long paragraphs to the local rewrite budget.
+    const first = Math.min(...diagnostics.hits.map((hit) => hit.offsets[0]));
+    if (!Number.isFinite(first)) return;
+    const from = Math.max(manuscript.lastIndexOf('\n', first) + 1, first - 800);
+    const newline = manuscript.indexOf('\n', first);
+    const to = Math.min(newline < 0 ? manuscript.length : newline, from + 1800);
+    editorRef.current?.selectRange(from, to);
+    void requestInlinePatch(POLISH_CLICHES, { from, to, text: manuscript.slice(from, to) });
+  }
+  useEffect(() => {
+    if (!chapterReady || baseline === undefined || composing || readOnly) return;
+    const previous = reportedCount.current ?? baseline;
+    reportedCount.current = stats.nonSpaceChars;
+    if (stats.nonSpaceChars !== previous) {
+      window.dispatchEvent(
+        new CustomEvent(WRITING_DELTA_EVENT, { detail: stats.nonSpaceChars - previous }),
+      );
+    }
+  }, [chapterReady, baseline, composing, readOnly, stats.nonSpaceChars]);
+  const sessionNet = baseline === undefined ? 0 : stats.nonSpaceChars - baseline;
+  const isDirty = chapterReady && saved !== undefined && saved.content !== manuscript;
   const locatedRange =
     located && !located.missing
       ? locateQuoteRange(manuscript, located.quote, located.occurrence)
@@ -819,12 +1044,32 @@ export function ChapterWriter({
         <header className="workbench-editor-header">
           <div className="work-row">
             <h3>{title}</h3>
-            <span className={isDirty ? 'workbench-pill warn' : 'workbench-pill ok'}>
-              {isDirty ? '未保存修改' : saved?.revision ? `v${saved.revision} 已保存` : '尚未保存'}
+            <span
+              role="status"
+              className={`workbench-pill${isDirty && !saving ? ' warn' : saved?.revision && !saving ? ' ok' : ''}`}
+              style={saving ? { color: 'var(--accent-primary)' } : undefined}
+            >
+              {saving
+                ? automaticSave
+                  ? '🔵 自动保存中…'
+                  : '🔵 保存中…'
+                : isDirty
+                  ? '🟡 未保存'
+                  : savedAt
+                    ? `🟢 已保存 ${savedAt.toLocaleTimeString('zh-CN', { hour12: false })}`
+                    : saved?.revision
+                      ? `🟢 已保存 · v${saved.revision}`
+                      : '尚未保存'}
             </span>
             <span className="workbench-pill">
               {stats.nonSpaceChars} 字 · {stats.paragraphs} 段
             </span>
+            {baseline !== undefined && (
+              <span className="workbench-pill">
+                会话 {sessionNet >= 0 ? '+' : ''}
+                {sessionNet} 字
+              </span>
+            )}
           </div>
           <div className="work-row">
             <div className="spatial-segmented" role="group" aria-label="正文字号">
@@ -927,15 +1172,50 @@ export function ChapterWriter({
                 )}
               </button>
             )}
+            {!readOnly && (
+              <label className="work-row">
+                <input
+                  type="checkbox"
+                  checked={ghostEnabled}
+                  disabled={classicTextarea}
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked;
+                    setGhostEnabled(enabled);
+                    persistPreference(GHOST_KEY, enabled);
+                  }}
+                />
+                <span title="停笔 1.8 秒或按 Alt+反斜杠请求，Tab 采纳，Esc 关闭">幽灵续写</span>
+              </label>
+            )}
+            {!readOnly && (
+              <label className="work-row">
+                <input
+                  type="checkbox"
+                  checked={autosave}
+                  onChange={(event) => changeAutosave(event.currentTarget.checked)}
+                />
+                自动保存
+              </label>
+            )}
             {!readOnly && saved && (
               <button
                 type="button"
                 className="btn-primary"
-                disabled={saving || !isDirty}
+                disabled={saving || composing || !isDirty}
                 onClick={() => void save()}
               >
                 <Save size={13} strokeWidth={1.6} aria-hidden="true" />
                 <span>{saving ? '保存中…' : '保存 (Ctrl+S)'}</span>
+              </button>
+            )}
+            {!readOnly && chapterReady && (
+              <button
+                type="button"
+                className="swiss-btn"
+                disabled={digesting || composing || !manuscript.trim()}
+                onClick={() => void digestChapter()}
+              >
+                {digesting ? '整理中…' : '章后防吃书整理'}
               </button>
             )}
             {saved && saved.revision > 0 && (
@@ -958,6 +1238,7 @@ export function ChapterWriter({
             {metaSlot}
 
             {manuscriptError && <p role="alert">{manuscriptError}</p>}
+            <InlineConfirmation pending={confirmation} onClose={() => setConfirmation(undefined)} />
             {exportStatus && <p role="status">{exportStatus}</p>}
             {!readOnly && adopted && (
               <div className="work-row">
@@ -1141,24 +1422,82 @@ export function ChapterWriter({
               </section>
             )}
 
-            {saved ? (
+            {saved && chapterReady ? (
               <>
                 <InlineRewriteBar
-                  busy={saving}
+                  inputRef={rewriteInput}
+                  busy={inlineBusy}
                   readOnly={readOnly}
                   onTrigger={(instruction) => void requestInlinePatch(instruction)}
                 />
-                <ManuscriptEditor
-                  ref={editorRef}
-                  value={manuscript}
-                  readOnly={readOnly || saving}
-                  entities={contextEntities}
-                  fallbackTextarea={classicTextarea}
-                  className={`${editorFont !== 'md' ? `font-${editorFont}` : 'font-md'}${editorSerif ? ' font-serif' : ''}${indentParagraph ? ' has-indent' : ''}`}
-                  onChange={setManuscript}
-                  onTriggerInlineAi={readOnly ? undefined : () => setInlineAiOpen((v) => !v)}
-                />
+                {inlineBusy && <small role="status">正在生成改写预览…</small>}
+                {inlineError && !inlineAiOpen && <p role="status">{inlineError}</p>}
+                <div
+                  ref={editorHost}
+                  onCompositionStartCapture={() => {
+                    window.clearTimeout(compositionEndTimer.current);
+                    compositionRef.current = true;
+                    setComposing(true);
+                  }}
+                  onCompositionEndCapture={(event) => {
+                    const host = event.currentTarget;
+                    window.clearTimeout(compositionEndTimer.current);
+                    compositionEndTimer.current = window.setTimeout(() => {
+                      const view = EditorView.findFromDOM(host);
+                      // CodeMirror can commit the IME text without a final onChange notification.
+                      if (view) setManuscript(view.state.doc.toString());
+                      compositionRef.current = false;
+                      setComposing(false);
+                    }, 60);
+                  }}
+                >
+                  <ManuscriptEditor
+                    key={chapterKey}
+                    ref={editorRef}
+                    value={manuscript}
+                    readOnly={readOnly}
+                    entities={contextEntities}
+                    fallbackTextarea={classicTextarea}
+                    className={`${editorFont !== 'md' ? `font-${editorFont}` : 'font-md'}${editorSerif ? ' font-serif' : ''}${indentParagraph ? ' has-indent' : ''}`}
+                    onChange={setManuscript}
+                    ghostRequest={ghostEnabled && !readOnly ? requestGhost : undefined}
+                    onFocusRewrite={
+                      readOnly || inlineBusy ? undefined : () => rewriteInput.current?.focus()
+                    }
+                    onTriggerInlineAi={readOnly ? undefined : () => setInlineAiOpen((v) => !v)}
+                  />
+                </div>
                 <div className="work-row workbench-editor-footer">
+                  <details>
+                    <summary className="workbench-pill">
+                      文风体检 ·{' '}
+                      {diagnostics.total ? `发现 ${diagnostics.total} 处套话` : '未发现套话'}
+                    </summary>
+                    {diagnostics.total > 0 && (
+                      <>
+                        <ul>
+                          {diagnostics.hits.map(({ phrase, count, tip }) => (
+                            <li key={phrase}>
+                              <strong>
+                                {phrase} × {count}
+                              </strong>{' '}
+                              · {tip}
+                            </li>
+                          ))}
+                        </ul>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            disabled={inlineBusy}
+                            onClick={polishCliches}
+                            title="预览选区或首个命中段落的改写"
+                          >
+                            去 AI 味润色
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </details>
                   {saved.provenance && <small>最近生成来源：{saved.provenance.trace.model}</small>}
                   {saved.provenance?.taskStyle && (
                     <details>
@@ -1215,13 +1554,14 @@ export function ChapterWriter({
                               type="button"
                               disabled={saving || manuscript === history.content}
                               onClick={() => {
-                                if (
-                                  manuscript !== saved.content &&
-                                  !window.confirm('用所选历史版本替换尚未保存的正文？')
-                                )
-                                  return;
-                                setManuscript(history.content);
-                                setAdopted(undefined);
+                                const load = () => {
+                                  if (savingRef.current || isComposing()) return;
+                                  setManuscript(history.content);
+                                  setAdopted(undefined);
+                                };
+                                if (isDirty)
+                                  confirmAction('用所选历史版本替换尚未保存的正文？', load);
+                                else load();
                               }}
                             >
                               将版本 {history.revision} 载入编辑器
@@ -1409,7 +1749,7 @@ export function ChapterWriter({
                     void generate();
                   }}
                 >
-                  <fieldset disabled={busy}>
+                  <div role="group" aria-label="写作任务" inert={busy} aria-disabled={busy}>
                     <label>
                       写作要求
                       <textarea
@@ -1624,15 +1964,20 @@ export function ChapterWriter({
                             value={autonomy}
                             disabled={policyBusy || packsBusy}
                             onChange={(event) => {
-                              if (policyDirty && !window.confirm('放弃未保存的工作流权限修改？'))
-                                return;
-                              setDefinitionPolicy(undefined);
-                              setPolicyError('');
-                              setDeniedCapabilities([]);
-                              setPolicyRefresh((revision) => revision + 1);
-                              setAutonomy(
-                                event.currentTarget.value as Exclude<ChapterWorkflowAutonomy, 'L1'>,
-                              );
+                              const level = event.currentTarget.value as Exclude<
+                                ChapterWorkflowAutonomy,
+                                'L1'
+                              >;
+                              const switchLevel = () => {
+                                setDefinitionPolicy(undefined);
+                                setPolicyError('');
+                                setDeniedCapabilities([]);
+                                setPolicyRefresh((revision) => revision + 1);
+                                setAutonomy(level);
+                              };
+                              if (policyDirty)
+                                confirmAction('放弃未保存的工作流权限修改？', switchLevel);
+                              else switchLevel();
                             }}
                           >
                             {(['L2', 'L3', 'L4'] as const).map((level) => (
@@ -1649,12 +1994,16 @@ export function ChapterWriter({
                               value={planChoice}
                               disabled={!draftingPlans.length || policyBusy || packsBusy}
                               onChange={(event) => {
-                                if (policyDirty && !window.confirm('放弃未保存的工作流权限修改？'))
-                                  return;
-                                setDefinitionPolicy(undefined);
-                                setPolicyError('');
-                                setPlanChoice(event.currentTarget.value);
-                                setDeniedCapabilities([]);
+                                const nextPlan = event.currentTarget.value;
+                                const switchPlan = () => {
+                                  setDefinitionPolicy(undefined);
+                                  setPolicyError('');
+                                  setPlanChoice(nextPlan);
+                                  setDeniedCapabilities([]);
+                                };
+                                if (policyDirty)
+                                  confirmAction('放弃未保存的工作流权限修改？', switchPlan);
+                                else switchPlan();
                               }}
                             >
                               {!draftingPlans.length && <option value="">暂无可选计划</option>}
@@ -1792,13 +2141,14 @@ export function ChapterWriter({
                             {policyError && <p role="alert">{policyError}</p>}
                             {!policy && !policyError && <p role="status">正在读取工作流权限…</p>}
                             {policy && (
-                              <fieldset disabled={policyBusy || (autoPlan && packsBusy)}>
-                                <legend>禁用能力和工具</legend>
+                              <div role="group" aria-label="禁用能力和工具">
+                                <strong>禁用能力和工具</strong>
                                 {modelSteps.map((step) => (
                                   <label className="work-row" key={step.id}>
                                     <input
                                       type="checkbox"
                                       checked={policy.draft.includes(step.capability)}
+                                      disabled={policyBusy || (autoPlan && packsBusy)}
                                       onChange={(event) =>
                                         setDefinitionPolicy({
                                           ...policy,
@@ -1813,7 +2163,7 @@ export function ChapterWriter({
                                     {workflowPermissionLabel(step.id)}
                                   </label>
                                 ))}
-                              </fieldset>
+                              </div>
                             )}
                             <button
                               type="button"
@@ -1826,11 +2176,14 @@ export function ChapterWriter({
                               type="button"
                               disabled={policyBusy || (!policy && !policyError)}
                               onClick={() => {
-                                if (policyDirty && !window.confirm('放弃未保存的工作流权限修改？'))
-                                  return;
-                                setDefinitionPolicy(undefined);
-                                setPolicyError('');
-                                setPolicyRefresh((value) => value + 1);
+                                const refresh = () => {
+                                  setDefinitionPolicy(undefined);
+                                  setPolicyError('');
+                                  setPolicyRefresh((value) => value + 1);
+                                };
+                                if (policyDirty)
+                                  confirmAction('放弃未保存的工作流权限修改？', refresh);
+                                else refresh();
                               }}
                             >
                               刷新工作流权限
@@ -1843,8 +2196,8 @@ export function ChapterWriter({
                               本次任务权限{inheritedCount ? ` · 继承 ${inheritedCount} 项禁用` : ''}
                               {taskDenials.length ? ` · 本次禁用 ${taskDenials.length} 项` : ''}
                             </summary>
-                            <fieldset>
-                              <legend>本次禁用的能力和工具</legend>
+                            <div role="group" aria-label="本次禁用的能力和工具">
+                              <strong>本次禁用的能力和工具</strong>
                               {modelSteps.map((step) => (
                                 <label className="work-row" key={step.id}>
                                   <input
@@ -1866,7 +2219,7 @@ export function ChapterWriter({
                                     : ''}
                                 </label>
                               ))}
-                            </fieldset>
+                            </div>
                           </details>
                         )}
                         {(autoPlan || hasResearchReview || requireVerifiedEvidence) && (
@@ -1899,7 +2252,7 @@ export function ChapterWriter({
                         {styleMismatch && <p role="status">所选工作流不含风格评审。</p>}
                       </div>
                     </details>
-                  </fieldset>
+                  </div>
                 </form>
               ) : (
                 <p>已归档作品为只读状态，无法发起 AI 生成。</p>
@@ -1921,13 +2274,14 @@ export function ChapterWriter({
                       type="button"
                       disabled={!saved || saving || manuscript === workflowText}
                       onClick={() => {
-                        if (
-                          manuscript.trim() &&
-                          !window.confirm('将建议载入编辑器？已保存版本不会改变。')
-                        )
-                          return;
-                        setManuscript(workflowText);
-                        if (workflowId) setAdopted({ workflowId });
+                        const adopt = () => {
+                          if (savingRef.current || isComposing()) return;
+                          setManuscript(workflowText);
+                          if (workflowId) setAdopted({ workflowId });
+                        };
+                        if (manuscript.trim())
+                          confirmAction('将建议载入编辑器？已保存版本会保留。', adopt);
+                        else adopt();
                       }}
                     >
                       载入编辑器
@@ -1947,16 +2301,17 @@ export function ChapterWriter({
                       type="button"
                       disabled={!saved || saving || manuscript === result.text}
                       onClick={() => {
-                        if (
-                          !manuscript.trim() ||
-                          window.confirm('将建议载入正文编辑区？已保存的版本不会改变。')
-                        ) {
+                        const adopt = () => {
+                          if (savingRef.current || isComposing()) return;
                           setManuscript(result.text);
                           setAdopted({
                             writerJobId: result.jobId,
                             ...(result.blueprint ? { blueprint: result.blueprint } : {}),
                           });
-                        }
+                        };
+                        if (manuscript.trim())
+                          confirmAction('将建议载入正文编辑区？已保存版本会保留。', adopt);
+                        else adopt();
                       }}
                     >
                       采用建议到编辑区

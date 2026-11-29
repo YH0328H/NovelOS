@@ -117,6 +117,7 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "chat.agents": (Command.READ_MODEL_SETTINGS, set()),
     "chat.threadList": (Command.READ_CAPABILITY, _BRANCH),
     "chat.threadCreate": (Command.CONSULT_SPECIALIST, {*_BRANCH, "title", "agentRole"}),
+    "chat.threadFork": (Command.CONSULT_SPECIALIST, {*_BRANCH, "threadId", "upToSeq"}),
     "chat.threadRead": (Command.READ_CAPABILITY, {*_BRANCH, "threadId"}),
     "chat.threadDelete": (Command.CONSULT_SPECIALIST, {*_BRANCH, "threadId"}),
     "chat.send": (Command.CONSULT_SPECIALIST, {*_BRANCH, "threadId", "content"}),
@@ -133,7 +134,11 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "lorebook.save": (Command.WRITE_CAPABILITY, {*_BRANCH, "title", "keys", "content"}),
     "lorebook.delete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
     "lorebook.activate": (Command.READ_CAPABILITY, {*_BRANCH, "sampleText"}),
+    "lorebook.progressions": (Command.READ_CAPABILITY, {*_BRANCH, "id"}),
+    "writer.ghostComplete": (Command.READ_CAPABILITY, {*_BRANCH, "beforeCursor"}),
     "memgraph.atomsList": (Command.READ_CAPABILITY, _BRANCH),
+    "memgraph.foreshadowingBoard": (Command.READ_CAPABILITY, _BRANCH),
+    "memgraph.digestChapter": (Command.WRITE_CAPABILITY, {*_BRANCH, "chapterNum", "chapterTitle", "content"}),
     "memgraph.atomSave": (Command.WRITE_CAPABILITY, {*_BRANCH, "title", "content"}),
     "memgraph.edgesList": (Command.READ_CAPABILITY, _BRANCH),
     "memgraph.edgeSave": (
@@ -165,6 +170,8 @@ ROUTES: dict[str, tuple[Command, set[str]]] = {
     "skills.importMarkdown": (Command.WRITE_CAPABILITY, {*_BRANCH, "markdown"}),
     "skills.exportMarkdown": (Command.READ_CAPABILITY, {*_BRANCH, "id"}),
     "skills.delete": (Command.WRITE_CAPABILITY, {*_BRANCH, "id"}),
+    "director.dispatch": (Command.CONSULT_SPECIALIST, _BRANCH),
+    "director.apply": (Command.WRITE_CAPABILITY, {*_BRANCH, "tasks"}),
     "backup.list": (Command.LIST_BACKUPS, set()),
     "backup.create": (Command.CREATE_BACKUP, set()),
     "backup.restore": (Command.RESTORE_BACKUP, {"id", "confirmed"}),
@@ -451,6 +458,8 @@ class WorkspaceCall:
             optional = {"channelId", "model"}
         if self.op == "chat.threadCreate":
             optional = {"permissions", "contextLimit"}
+        if self.op == "chat.threadFork":
+            optional = {"title"}
         if self.op == "chat.send":
             optional = {"citations"}
         if self.op == "chat.compact":
@@ -470,6 +479,8 @@ class WorkspaceCall:
             }
         if self.op == "lorebook.activate":
             optional = {"totalBudget"}
+        if self.op == "writer.ghostComplete":
+            optional = {"afterCursor", "chapterTitle"}
         if self.op == "memgraph.atomsList":
             optional = {"tier"}
         if self.op == "memgraph.atomSave":
@@ -492,6 +503,8 @@ class WorkspaceCall:
             optional = {"label"}
         if self.op == "skills.importMarkdown":
             optional = {"id"}
+        if self.op == "director.dispatch":
+            optional = {"brief", "threadId"}
         if self.op == "proposal.create":
             optional = {"expected"}
         if self.op == "workflow.start":
